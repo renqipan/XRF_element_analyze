@@ -5,6 +5,53 @@ import matplotlib.pyplot as plt
 from .response import line_model_center
 
 
+def _annotate_peak_elements(ax, result, *, spectrum_fit):
+    identification = result['identification']
+    fit = identification.fit
+    candidates = identification.candidates
+    label_groups = (
+        ('black', set(candidates.loc[candidates.Status == 'supported', 'Element'])),
+        ('dimgray', set(candidates.loc[(candidates.Status == 'tentative') & candidates.Reportable, 'Element'])),
+    )
+    pairs, peaks = identification.pairings, result['peaks']
+    if spectrum_fit:
+        peaks = peaks.loc[peaks.approx_significance >= 10]
+    else:
+        pairs = pairs.loc[pairs.Group_Affinity > 0]
+    symbols_by_peak = pairs.groupby('peak_id').Element.agg(set).to_dict()
+    component_indices = {symbol: index for index, symbol in enumerate(fit.symbols)}
+    energy, counts = result['energy'], result['counts']
+    config = result['requested_config']
+    fontsize = 8 if spectrum_fit else 9
+
+    for peak in peaks.itertuples(index=False):
+        paired = symbols_by_peak.get(peak.peak_id)
+        if not paired:
+            continue
+        center = peak.energy_keV
+        if config.find_peaks is not None and config.find_peaks_axis == 'reference':
+            center = center*(1+fit.energy_gain)+fit.delta
+        pos = int(np.argmin(abs(energy-center)))
+        peak_height = max(float(counts[pos]), 1.)
+        offset = 12 if spectrum_fit else 9
+
+        # Compare contributions within each status so tentative labels cannot displace supported labels.
+        for color, symbols in label_groups:
+            contributions = {symbol: fit.components[pos, component_indices[symbol]]
+                             for symbol in paired & symbols & component_indices.keys()}
+            strongest = max(contributions.values(), default=0.)
+            if strongest <= 0:
+                continue
+            minimum = .1*strongest if spectrum_fit else .1*max(strongest, peak_height)
+            names = sorted(symbol for symbol, value in contributions.items() if value >= minimum)
+            if spectrum_fit:
+                names.sort(key=contributions.__getitem__, reverse=True)
+            if names:
+                ax.annotate('/'.join(names), (energy[pos], peak_height), xytext=(0, offset),
+                            textcoords='offset points', ha='center', fontsize=fontsize, color=color)
+                offset += fontsize + 3
+
+
 def make_plots(result, out):
     fit, e, y = result['identification'].fit, result['energy'], result['counts']
     show_residual = result['requested_config'].pearson_residual_flag
@@ -37,22 +84,7 @@ def make_plots(result, out):
                            key=lambda l: l.sensitivity_cm2_g, reverse=True)[:2]
         for l in strongest:
             ax.axvline(line_model_center(l,fit), color=color, alpha=.25, lw=.6, linestyle=':')
-    for _, peak in result['peaks'].iterrows():
-        pairs = result['identification'].pairings
-        confirmed = set(candidates.loc[candidates.Status == 'supported', 'Element'])
-        names = sorted(set(pairs.loc[(pairs.peak_id == peak.peak_id) & pairs.Element.isin(confirmed), 'Element']))
-        if names and peak.approx_significance >= 10:
-            center=peak.energy_keV
-            if result['requested_config'].find_peaks is not None and result['requested_config'].find_peaks_axis=='reference':
-                center=center*(1+fit.energy_gain)+fit.delta
-            pos = int(np.argmin(abs(e-center)))
-            contributions = {s: fit.components[pos, fit.symbols.index(s)] for s in names if s in fit.symbols}
-            maximum = max(contributions.values(), default=0.)
-            names = sorted((s for s in contributions if contributions[s] >= .1*maximum and maximum > 0), key=lambda s: contributions[s], reverse=True)
-            if not names:
-                continue
-            ax.annotate('/'.join(names), (e[pos], max(y[pos], 1)), xytext=(0, 12),
-                        textcoords='offset points', ha='center', fontsize=8)
+    _annotate_peak_elements(ax, result, spectrum_fit=True)
     ax.set_yscale('symlog', linthresh=1)
     ax.set_ylim(bottom=0, top=max(3., float(max(y.max(), fit.model.max()))*2.5))
     ax.set_ylabel('Counts / channel')
@@ -148,27 +180,12 @@ def make_quantification_plots(result,out):
 
 
 def make_elements_plot(result,out):
-    """Observed raw counts with supported elemental labels only."""
+    """Observed raw counts with supported and tentative elemental labels."""
     from pathlib import Path
     e,y=result['energy'],result['counts']
-    ident=result['identification'];fit=ident.fit
-    supported=set(ident.candidates.loc[ident.candidates.Status=='supported','Element'])
     fig,ax=plt.subplots(figsize=(13,6),constrained_layout=True)
     ax.step(e,y,where='mid',color='.25',lw=.9,label='Observed raw count')
-    for _,peak in result['peaks'].iterrows():
-        pairs=ident.pairings
-        names=set(pairs.loc[(pairs.peak_id==peak.peak_id)&pairs.Element.isin(supported)
-                            &(pairs.Group_Affinity>0),'Element'])
-        center=peak.energy_keV
-        if result['requested_config'].find_peaks is not None and result['requested_config'].find_peaks_axis=='reference':
-            center=center*(1+fit.energy_gain)+fit.delta
-        pos=int(np.argmin(abs(e-center)))
-        contributions={s:float(fit.components[pos,fit.symbols.index(s)]) for s in names if s in fit.symbols}
-        maximum=max(contributions.values(),default=0.)
-        names=sorted(s for s,v in contributions.items() if v>=.1*max(float(y[pos]),1.) and v>=.1*maximum)
-        if names:
-            ax.annotate('/'.join(names),(e[pos],max(y[pos],1)),xytext=(0,9),
-                        textcoords='offset points',ha='center',fontsize=9)
+    _annotate_peak_elements(ax, result, spectrum_fit=False)
     ax.set_yscale('symlog',linthresh=1)
     ax.set_ylim(0,max(3.,float(np.max(y))*3.))
     ax.set(xlabel='Energy (keV)',ylabel='Counts / channel')

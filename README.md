@@ -282,8 +282,10 @@ PY
 | `branch_ratio_evidence.csv`、`branch_diagnostics.csv` | 分支证据及比例失配 |
 | `fit_spectrum.csv`、`fit_components.csv` | 原始计数、全谱模型、分量与残差 |
 | `spectrum_fit.png`、`residuals.png` | 全谱拟合与残差图 |
-| `<谱文件stem>_elements.png` | 原始曲线与支持元素标签 |
+| `<谱文件stem>_elements.png` | 原始曲线与峰处元素标签 |
 | `sensitivity_states.csv`、`background_initial.csv` | 指定`--save-intermediate`后额外保存 |
+
+`spectrum_fit.png` 和 `<谱文件stem>_elements.png` 在匹配的峰处用黑色标注 `supported` 元素，用深灰色标注可报告的 `tentative` 元素。同一峰匹配到两类元素时，标签分行显示。
 
 Ca诊断另有`calcium_analysis.json`及适用时的`calcium_region.png`。其它辅助文件以当前运行输出为准。
 
