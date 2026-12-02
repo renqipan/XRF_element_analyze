@@ -285,7 +285,7 @@ PY
 | `<谱文件stem>_elements.png` | 原始曲线与峰处元素标签 |
 | `sensitivity_states.csv`、`background_initial.csv` | 指定`--save-intermediate`后额外保存 |
 
-`spectrum_fit.png` 和 `<谱文件stem>_elements.png` 在匹配的峰处用黑色标注 `supported` 元素，用深灰色标注可报告的 `tentative` 元素。同一峰匹配到两类元素时，标签分行显示。
+`spectrum_fit.png` 和 `<谱文件stem>_elements.png` 使用同一组峰标注。`supported` 元素用黑色，可报告的 `tentative` 元素用深灰色。同一峰匹配到两类元素时，标签分行显示。可报告的待定元素若未通过拟合贡献筛选，会优先标注在匹配度最高的主线峰处。
 
 Ca诊断另有`calcium_analysis.json`及适用时的`calcium_region.png`。其它辅助文件以当前运行输出为准。
 

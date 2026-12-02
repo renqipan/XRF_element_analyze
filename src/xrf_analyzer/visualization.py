@@ -2,29 +2,26 @@ import numpy as np
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
+from .candidate_reporting import PRIMARY
 from .response import line_model_center
 
 
-def _annotate_peak_elements(ax, result, *, spectrum_fit):
+def _peak_element_labels(result):
     identification = result['identification']
     fit = identification.fit
     candidates = identification.candidates
-    label_groups = (
-        ('black', set(candidates.loc[candidates.Status == 'supported', 'Element'])),
-        ('dimgray', set(candidates.loc[(candidates.Status == 'tentative') & candidates.Reportable, 'Element'])),
-    )
-    pairs, peaks = identification.pairings, result['peaks']
-    if spectrum_fit:
-        peaks = peaks.loc[peaks.approx_significance >= 10]
-    else:
-        pairs = pairs.loc[pairs.Group_Affinity > 0]
+    symbols_by_status = {
+        'supported': set(candidates.loc[candidates.Status == 'supported', 'Element']),
+        'tentative': set(candidates.loc[(candidates.Status == 'tentative') & candidates.Reportable, 'Element']),
+    }
+    pairs = identification.pairings.loc[identification.pairings.Group_Affinity > 0]
     symbols_by_peak = pairs.groupby('peak_id').Element.agg(set).to_dict()
     component_indices = {symbol: index for index, symbol in enumerate(fit.symbols)}
     energy, counts = result['energy'], result['counts']
     config = result['requested_config']
-    fontsize = 8 if spectrum_fit else 9
+    labels_by_peak = {}
 
-    for peak in peaks.itertuples(index=False):
+    for peak in result['peaks'].itertuples(index=False):
         paired = symbols_by_peak.get(peak.peak_id)
         if not paired:
             continue
@@ -33,23 +30,42 @@ def _annotate_peak_elements(ax, result, *, spectrum_fit):
             center = center*(1+fit.energy_gain)+fit.delta
         pos = int(np.argmin(abs(energy-center)))
         peak_height = max(float(counts[pos]), 1.)
-        offset = 12 if spectrum_fit else 9
+        labels = {'xy': (energy[pos], peak_height), 'supported': [], 'tentative': []}
+        labels_by_peak[peak.peak_id] = labels
 
-        # Compare contributions within each status so tentative labels cannot displace supported labels.
-        for color, symbols in label_groups:
+        # Keep labels from either former rule: a strong peak or a substantial share of its counts.
+        for status, symbols in symbols_by_status.items():
             contributions = {symbol: fit.components[pos, component_indices[symbol]]
                              for symbol in paired & symbols & component_indices.keys()}
             strongest = max(contributions.values(), default=0.)
             if strongest <= 0:
                 continue
-            minimum = .1*strongest if spectrum_fit else .1*max(strongest, peak_height)
-            names = sorted(symbol for symbol, value in contributions.items() if value >= minimum)
-            if spectrum_fit:
-                names.sort(key=contributions.__getitem__, reverse=True)
+            minimum = .1*strongest if peak.approx_significance >= 10 else .1*max(strongest, peak_height)
+            labels[status] = sorted((symbol for symbol, value in contributions.items() if value >= minimum),
+                                    key=lambda symbol: (-contributions[symbol], symbol))
+
+    # A reportable tentative identity can have local evidence even when its global fitted area is zero.
+    labeled_tentative = {symbol for labels in labels_by_peak.values() for symbol in labels['tentative']}
+    unlabeled = symbols_by_status['tentative'] - labeled_tentative
+    if unlabeled:
+        matches = pairs.loc[pairs.Element.isin(unlabeled) & pairs.peak_id.isin(labels_by_peak)]
+        best = (matches.assign(principal=matches.Branch.isin(PRIMARY))
+                .sort_values(['principal', 'Group_Affinity', 'peak_id'], ascending=[False, False, True])
+                .drop_duplicates('Element'))
+        for match in best.itertuples(index=False):
+            labels_by_peak[match.peak_id]['tentative'].append(match.Element)
+    return labels_by_peak.values()
+
+
+def _annotate_peak_elements(ax, result, *, fontsize, offset):
+    for labels in _peak_element_labels(result):
+        y_offset = offset
+        for status, color in (('supported', 'black'), ('tentative', 'dimgray')):
+            names = labels[status]
             if names:
-                ax.annotate('/'.join(names), (energy[pos], peak_height), xytext=(0, offset),
+                ax.annotate('/'.join(names), labels['xy'], xytext=(0, y_offset),
                             textcoords='offset points', ha='center', fontsize=fontsize, color=color)
-                offset += fontsize + 3
+                y_offset += fontsize + 3
 
 
 def make_plots(result, out):
@@ -84,7 +100,7 @@ def make_plots(result, out):
                            key=lambda l: l.sensitivity_cm2_g, reverse=True)[:2]
         for l in strongest:
             ax.axvline(line_model_center(l,fit), color=color, alpha=.25, lw=.6, linestyle=':')
-    _annotate_peak_elements(ax, result, spectrum_fit=True)
+    _annotate_peak_elements(ax, result, fontsize=8, offset=12)
     ax.set_yscale('symlog', linthresh=1)
     ax.set_ylim(bottom=0, top=max(3., float(max(y.max(), fit.model.max()))*2.5))
     ax.set_ylabel('Counts / channel')
@@ -185,7 +201,7 @@ def make_elements_plot(result,out):
     e,y=result['energy'],result['counts']
     fig,ax=plt.subplots(figsize=(13,6),constrained_layout=True)
     ax.step(e,y,where='mid',color='.25',lw=.9,label='Observed raw count')
-    _annotate_peak_elements(ax, result, spectrum_fit=False)
+    _annotate_peak_elements(ax, result, fontsize=9, offset=9)
     ax.set_yscale('symlog',linthresh=1)
     ax.set_ylim(0,max(3.,float(np.max(y))*3.))
     ax.set(xlabel='Energy (keV)',ylabel='Counts / channel')
