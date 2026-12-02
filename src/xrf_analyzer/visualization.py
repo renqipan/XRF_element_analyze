@@ -7,7 +7,12 @@ from .response import line_model_center
 
 def make_plots(result, out):
     fit, e, y = result['identification'].fit, result['energy'], result['counts']
-    fig, (ax, res) = plt.subplots(2, 1, figsize=(13, 8), sharex=True, gridspec_kw={'height_ratios': [3, 1]}, constrained_layout=True)
+    show_residual = result['requested_config'].pearson_residual_flag
+    if show_residual:
+        fig, (ax, res) = plt.subplots(2, 1, figsize=(13, 8), sharex=True,
+                                     gridspec_kw={'height_ratios': [3, 1]}, constrained_layout=True)
+    else:
+        fig, ax = plt.subplots(figsize=(13, 6), constrained_layout=True)
     ax.step(e, y, where='mid', color='0.45', lw=.8, label='Observed raw counts')
     ax.plot(e, fit.model, color='black', lw=1.2, label='Total Poisson model')
     ax.plot(e, result['background0'], '--', color='tab:orange', lw=.9, label='SNIP initial background')
@@ -57,11 +62,14 @@ def make_plots(result, out):
             transform=ax.transAxes, fontsize=7, bbox=dict(facecolor='white', alpha=.8, edgecolor='none'))
     ax.legend(fontsize=7, ncol=3, loc='upper right')
     residual = (y-fit.model)/np.sqrt(fit.model)
-    res.axhline(0, color='black', lw=.6)
-    res.axhspan(-3, 3, color='0.9')
-    res.plot(e, residual, lw=.7)
-    res.set_ylabel('Pearson residual')
-    res.set_xlabel('Energy (keV)')
+    if show_residual:
+        res.axhline(0, color='black', lw=.6)
+        res.axhspan(-3, 3, color='0.9')
+        res.plot(e, residual, lw=.7)
+        res.set_ylabel('Pearson residual')
+        res.set_xlabel('Energy (keV)')
+    else:
+        ax.set_xlabel('Energy (keV)')
     fig.savefig(out/'spectrum_fit.png', dpi=160)
     plt.close(fig)
     fig, ax = plt.subplots(figsize=(12, 3), constrained_layout=True)

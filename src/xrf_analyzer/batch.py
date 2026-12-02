@@ -248,7 +248,9 @@ def _configuration_from_analysis_cli(calibration, sensitivity, output_dir, confi
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description='Analyze a directory of raw MCA/CSV sample spectra sequentially.',
-                                     epilog='Tube target defaults to Ag; override with --tube-target Cu. Other analysis options are forwarded to xrf_analyzer analyze.')
+                                     epilog='Tube target defaults to Ag; override with --tube-target Cu. '
+                                     'Use --pearson_residual_flag True to show Pearson residuals in spectrum_fit.png (default: False). '
+                                     'Analysis options are forwarded to xrf_analyzer analyze.')
     parser.add_argument('--input-dir', default='XRF_SDD')
     parser.add_argument('--output-dir', default='XRF_Analyze_results')
     parser.add_argument('--calibration', default='data/calibration.csv')

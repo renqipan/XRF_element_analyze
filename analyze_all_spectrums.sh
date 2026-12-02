@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Analyze top-level MCA/CSV spectra; save element plots and four-line TXT blocks (last line blank).
 # Tube target defaults to Ag in batch configuration; override with --tube-target Cu.
+# Pass --pearson_residual_flag True to include Pearson residuals in spectrum_fit.png (default: False).
 set -euo pipefail
 XRF_PROJECT_DIR="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 if [[ -z "${PYTHON_BIN:-}" ]]; then

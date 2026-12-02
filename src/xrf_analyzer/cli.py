@@ -9,6 +9,14 @@ from .reporting import write_json, ANALYSIS_OUTPUT_FILES
 from .console import print_failed_summary
 
 
+def _parse_bool(value):
+    if value.lower() == 'true':
+        return True
+    if value.lower() == 'false':
+        return False
+    raise argparse.ArgumentTypeError('expected True or False')
+
+
 def build_parser():
     parser = argparse.ArgumentParser(description='XRF sample spectrum analysis. Sensitivity already encodes the incident excitation spectrum.')
     sub = parser.add_subparsers(dest='command', required=True)
@@ -63,6 +71,9 @@ def build_parser():
     p.add_argument('--strict-calibration', action='store_true', default=argparse.SUPPRESS)
     p.add_argument('--fill-missing-channels', action='store_true', default=argparse.SUPPRESS)
     p.add_argument('--save-intermediate', action='store_true', default=argparse.SUPPRESS)
+    p.add_argument('--pearson-residual-flag', '--pearson_residual_flag', type=_parse_bool,
+                   metavar='True|False', default=argparse.SUPPRESS,
+                   help='Show the Pearson residual panel in spectrum_fit.png (default: False)')
     p.add_argument('--no-low-z-kalpha',dest='low_z_kalpha',action='store_false',default=argparse.SUPPRESS,help='Use the stricter two-region identification rule also for Z<=24')
     p.add_argument('--no-atomic-completion', dest='complete_atomic_lines', action='store_false', default=argparse.SUPPRESS)
     p.add_argument('--no-infer-cutoff', dest='infer_low_energy_cutoff', action='store_false', default=argparse.SUPPRESS,

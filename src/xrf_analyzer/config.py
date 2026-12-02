@@ -66,8 +66,11 @@ class AnalysisConfig:
     max_iterations: int = 4000
     save_intermediate: bool = False
     background_spectrum: Optional[str] = None
+    pearson_residual_flag: bool = False
 
     def validate(self):
+        if not isinstance(self.pearson_residual_flag, bool):
+            raise ValueError('pearson_residual_flag must be a boolean')
         if self.background_spectrum is not None:
             self.background_spectrum=str(self.background_spectrum).strip()
             if self.background_spectrum.lower() in ('none','null'):

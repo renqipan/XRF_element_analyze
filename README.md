@@ -173,6 +173,7 @@ PY
 | `--quantification-method local-peaks` | 默认局部净面积/S定量；`global-template`使用严格全谱模板模式 |
 | `--element-prior heritage` | 场景先验：`general`（默认）、`heritage`、`archaeology`、`minerals`、`none` |
 | `--save-intermediate` | 保存灵敏度状态和初始背景；单谱默认开启，JSON中`save_intermediate: false`可关闭 |
+| `--pearson_residual_flag True` | 在 `spectrum_fit.png` 中显示 Pearson residual 子图。设为 `False` 时隐藏，默认 `False`。单谱和批处理均支持，命令行也可写作 `--pearson-residual-flag`，JSON 字段为 `pearson_residual_flag`。 |
 | `--fixed-response` | 固定共享响应，默认允许拟合 |
 | `--no-infer-cutoff` | 关闭形状截断猜测；明确硬件阈值仍生效 |
 | `--bootstrap 100` | 条件Poisson重采样诊断；默认0，开启后耗时增加 |
@@ -207,6 +208,8 @@ PY
 ```
 
 脚本默认遍历`XRF_SDD/`第一层的MCA/CSV（扩展名大小写不敏感），加载`configs/default.json`，使用`data/calibration.csv`与`data/xrf_relative_sensitivity.csv`，输出至`XRF_Analyze_results/`。
+
+运行 `./analyze_all_spectrums.sh --pearson_residual_flag True` 可在每张 `spectrum_fit.png` 中显示 Pearson residual 子图。
 
 批处理屏幕显示进度、分析结论和运行错误；编码、标定、模型失配、待定元素等分析诊断WARNING保存在逐谱`fit_summary.json`。
 
