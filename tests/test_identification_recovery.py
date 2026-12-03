@@ -110,7 +110,7 @@ def test_unknown_cross_shell_population_is_not_within_shell_contradiction():
     assert rows[0]['Within_Initial_Shell_DeltaDeviance']<9
 
 
-def test_stable_fe_identity_is_not_vetoed_by_local_background_overdispersion():
+def test_real_fe_identity_survives_global_model_mismatch():
     import json
     path = ROOT/'XRF_SDD/shou_50keV_20uA_back3mm.mca'
     if not path.exists():
@@ -118,7 +118,7 @@ def test_stable_fe_identity_is_not_vetoed_by_local_background_overdispersion():
     cfg = AnalysisConfig(**json.loads((ROOT/'configs/default.json').read_text()))
     result = analyze(path, ROOT/'data/calibration.csv', ROOT/'data/xrf_relative_sensitivity.csv', config=cfg)
     evidence = next(d for d in result['summary']['low_z_kalpha_evidence'] if d['Element']=='Fe')
-    assert evidence['Local_Window_Shape_Mismatch']
+    assert evidence['Local_Response_And_Interference_Profiled']
     assert min(evidence['Kalpha_DeltaDeviance'], evidence['Wide_Kalpha_DeltaDeviance']) > 25
     assert evidence['Eligible']
     assert result['identification'].candidates.set_index('Element').loc['Fe', 'Status']=='supported'

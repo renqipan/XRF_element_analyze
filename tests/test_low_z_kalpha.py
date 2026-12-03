@@ -8,6 +8,7 @@ import xraylib
 
 from xrf_analyzer.atomic_lines import LineCandidate
 from xrf_analyzer.config import AnalysisConfig
+from xrf_analyzer.fit_model import poisson_deviance
 from xrf_analyzer.low_z import assess_low_z_kalpha
 from xrf_analyzer.response import gaussian_response, sigma_kev
 
@@ -49,7 +50,7 @@ def _case(symbol='Ca', beta_strength=.001, missing_beta=False, overlap=False,
                           matrix=components.copy(), t=np.ones(len(symbols)),
                           components=components, model=model, background=background,
                           resolution_scale=1., line_centers={}, center_axis='reference',
-                          energy_gain=0., delta=0., gain_fitted=False)
+                          energy_gain=0., delta=0., gain_fitted=False, auxiliary_lines=())
     center = np.average([l.energy_keV for l in lines[:2]], weights=[2., 1.])
     peaks = pd.DataFrame([{'peak_id': 0, 'energy_keV': center, 'quality_flags': ''}])
     pairs = pd.DataFrame([{'Element': symbol, 'Branch': 'Kalpha1',
@@ -76,6 +77,24 @@ def test_strong_kalpha_weak_undetected_kbeta_can_support_identity(symbol):
     assert evidence['Expected_Kbeta_Information_Score'] < 5
     assert not evidence['Kbeta_Strongly_Contradicted']
     assert not evidence['Kbeta_Independently_Required']
+
+
+def test_stable_fe_identity_is_not_vetoed_by_local_background_overdispersion():
+    case = _case('Fe')
+    cfg, _, _, _, counts, energy, _, fit, _ = case
+    cfg.low_z_max_z = 26
+    # Alternate the observed continuum around its mean to induce overdispersion
+    # in both local windows while retaining the same Fe peak profile.
+    background_offset = 24.
+    fit.background += background_offset
+    fit.model += background_offset
+    counts += background_offset + np.where(np.arange(len(energy)) % 2 == 0, 24., -24.)
+    fit.deviance = poisson_deviance(counts, fit.model)
+
+    evidence = _assess(case)
+    assert evidence['Local_Window_Shape_Mismatch']
+    assert min(evidence['Kalpha_DeltaDeviance'], evidence['Wide_Kalpha_DeltaDeviance']) > cfg.low_z_kalpha_min_delta
+    assert evidence['Eligible']
 
 
 @pytest.mark.parametrize('symbol', ['Al', 'Si'])
