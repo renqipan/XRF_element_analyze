@@ -173,7 +173,7 @@ PY
 | `--quantification-method local-peaks` | 默认局部净面积/S定量；`global-template`使用严格全谱模板模式 |
 | `--element-prior heritage` | 场景先验：`general`（默认）、`heritage`、`archaeology`、`minerals`、`none` |
 | `--lanthanide-reporting True` | 允许 La–Lu 参与候选拟合，仅报告并标注 `supported` 元素。默认 `False`，排除该组候选。 |
-| `--noble-gas-reporting True` | 允许第 18 族元素参与候选拟合，仅报告并标注 `supported` 元素。默认 `False`，排除该组候选。 |
+| `--noble-gas-reporting True` | 允许第 18 族元素和 Re 参与候选拟合，仅报告并标注 `supported` 元素。默认 `False`，排除这些候选。 |
 | `--save-intermediate` | 保存灵敏度状态和初始背景；单谱默认开启，JSON中`save_intermediate: false`可关闭 |
 | `--pearson_residual_flag True` | 在 `spectrum_fit.png` 中显示 Pearson residual 子图。设为 `False` 时隐藏，默认 `False`。单谱和批处理均支持，命令行也可写作 `--pearson-residual-flag`，JSON 字段为 `pearson_residual_flag`。 |
 | `--fixed-response` | 固定共享响应，默认允许拟合 |
@@ -320,9 +320,9 @@ q_Area_i = 净主线组面积 A_i / 该组灵敏度合计 S_i
 
 结果依赖共同尺度S、实际激发条件及薄样品近似。自吸收、分层、几何、效率、仪器信号和元素选择可能影响识别及比例；当前误差不涵盖全部系统误差。软件`supported`表示谱线证据支持，不等于材料成分已独立确证。
 
-## 10 镧系元素和稀有气体元素
+## 10 镧系元素、稀有气体和 Re
 
-`lanthanide_reporting` 控制 La–Lu，`noble_gas_reporting` 控制第 18 族元素。两个开关可独立设置，默认均为 `False`。关闭时，该组元素从候选、拟合、报告和两张谱图的元素标注中排除，这也适用于 `--elements` 显式列出的元素。开启时，该组元素参与候选拟合，其中身份为 `supported` 的元素进入报告，并在 `spectrum_fit.png` 和 `<谱文件stem>_elements.png` 上用黑色标注。
+`lanthanide_reporting` 控制 La–Lu。矿物颜料分析中，Re 与第 18 族元素共用 `noble_gas_reporting` 开关。两个开关可独立设置，默认均为 `False`。关闭时，该组元素从候选、拟合、报告和两张谱图的元素标注中排除，这也适用于 `--elements` 显式列出的元素。开启时，该组元素参与候选拟合，其中身份为 `supported` 的元素进入报告，并在 `spectrum_fit.png` 和 `<谱文件stem>_elements.png` 上用黑色标注。
 
 单谱和批处理命令均可追加 `--lanthanide-reporting True --noble-gas-reporting True`。JSON 配置分别使用 `"lanthanide_reporting": true` 和 `"noble_gas_reporting": true`，关闭时填 `false`。
 

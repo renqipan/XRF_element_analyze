@@ -54,7 +54,8 @@ def test_supported_element_does_not_free_individual_unknown_shell_lines():
 
 @pytest.mark.parametrize('lanthanides', [False, True])
 @pytest.mark.parametrize('noble_gases', [False, True])
-def test_rare_group_policy_preserves_identity_and_reports_only_enabled_supported_elements(lanthanides, noble_gases):
+@pytest.mark.parametrize('rhenium_status', ['supported', 'tentative'])
+def test_rare_group_policy_preserves_identity_and_reports_only_enabled_supported_elements(lanthanides, noble_gases, rhenium_status):
     candidates = pd.DataFrame([
         {'Z': 20, 'Element': 'Ca', 'Status': 'tentative', 'q_Fit': 3.},
         {'Z': 57, 'Element': 'La', 'Status': 'tentative', 'q_Fit': 4.},
@@ -63,10 +64,13 @@ def test_rare_group_policy_preserves_identity_and_reports_only_enabled_supported
         {'Z': 71, 'Element': 'Lu', 'Status': 'ambiguous', 'q_Fit': 2.},
         {'Z': 18, 'Element': 'Ar', 'Status': 'tentative', 'q_Fit': 5.},
         {'Z': 54, 'Element': 'Xe', 'Status': 'supported', 'q_Fit': 500.},
+        {'Z': 75, 'Element': 'Re', 'Status': rhenium_status, 'q_Fit': 15.},
         {'Z': 118, 'Element': 'Og', 'Status': 'unidentifiable', 'q_Fit': 1.}])
     original = candidates.copy(deep=True)
     result = apply_reporting_policy(candidates, lanthanides, noble_gases)
     expected = {'Ca'} | ({'Tb'} if lanthanides else set()) | ({'Xe'} if noble_gases else set())
+    if noble_gases and rhenium_status == 'supported':
+        expected.add('Re')
     assert set(result.loc[result.Reportable, 'Element']) == expected
     pd.testing.assert_frame_equal(candidates, original)
     pd.testing.assert_frame_equal(result[original.columns], original)

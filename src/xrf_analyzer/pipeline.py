@@ -17,7 +17,7 @@ from .response import sigma_kev, gaussian_response, FWHM_FACTOR
 from .baseline import snip_background
 from .peak_detection import detect_peaks
 from .manual_peaks import fit_requested_peaks
-from .element_prior import (LANTHANIDE_Z, NOBLE_GAS_Z, apply_reporting_policy, classification_table,
+from .element_prior import (LANTHANIDE_Z, NOBLE_GAS_REPORTING_Z, apply_reporting_policy, classification_table,
                             element_class, supported_for_reporting)
 from .candidate_reporting import filter_possible_candidates
 from .element_identification import identify_elements
@@ -46,7 +46,7 @@ def analyze(spectrum, calibration, sensitivity, output_dir=None, config=None, ba
     if not config.lanthanide_reporting:
         disabled_groups.update(LANTHANIDE_Z)
     if not config.noble_gas_reporting:
-        disabled_groups.update(NOBLE_GAS_Z)
+        disabled_groups.update(NOBLE_GAS_REPORTING_Z)
     eligible_lines, exclusions = [], []
     for line in table.lines:
         if line.Z in disabled_groups:
@@ -327,10 +327,11 @@ def analyze(spectrum, calibration, sensitivity, output_dir=None, config=None, ba
                    manual_peaks=manual_response, element_prior={'profile':config.element_prior,'tie_margin':config.prior_tie_margin,'policy':'tie_break_only; data_ambiguity_is_not_confirmation',
                        'lanthanide_reporting':config.lanthanide_reporting,
                        'noble_gas_reporting':config.noble_gas_reporting,
+                       'rhenium_uses_noble_gas_reporting':True,
                        'suppressed_lanthanide_candidates':identification.candidates.loc[
                            identification.candidates.Z.isin(LANTHANIDE_Z) & ~identification.candidates.Reportable & identification.candidates.Status.ne('not_supported') & identification.candidates.q_Fit.notna(), 'Element'].tolist(),
                        'suppressed_noble_gas_candidates':identification.candidates.loc[
-                           identification.candidates.Z.isin(NOBLE_GAS_Z) & ~identification.candidates.Reportable & identification.candidates.Status.ne('not_supported') & identification.candidates.q_Fit.notna(), 'Element'].tolist(),
+                           identification.candidates.Z.isin(NOBLE_GAS_REPORTING_Z) & ~identification.candidates.Reportable & identification.candidates.Status.ne('not_supported') & identification.candidates.q_Fit.notna(), 'Element'].tolist(),
                        'reporting_policy_does_not_modify_fit_or_establish_absence':True},
                    elements_need_confirmation=needs_confirmation,
                    excluded_from_density=identification.candidates.loc[~supported_for_reporting(identification.candidates),'Element'].tolist(),

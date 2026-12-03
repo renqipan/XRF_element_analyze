@@ -104,16 +104,17 @@ def test_both_images_label_same_peaks_with_identity_colors(plot, filename, tmp_p
 @pytest.mark.parametrize('lanthanides,noble_gases,method,expected', [
     (False, False, 'local-peaks', {'Fe'}),
     (True, False, 'local-peaks', {'Fe', 'La'}),
-    (False, True, 'local-peaks', {'Fe', 'Kr'}),
-    (True, True, 'global-template', {'Fe', 'La', 'Kr'}),
+    (False, True, 'local-peaks', {'Fe', 'Kr', 'Re'}),
+    (True, True, 'global-template', {'Fe', 'La', 'Kr', 'Re'}),
 ])
 def test_reporting_switches_filter_batch_reports_and_peak_labels(synthetic, tmp_path, monkeypatch,
                                                         lanthanides, noble_gases, method, expected):
     spectrum, calibration, sensitivity, config, _, _ = synthetic(
-        {'Fe': 500., 'La': 650., 'Kr': 750.},
+        {'Fe': 500., 'La': 650., 'Kr': 750., 'Re': 350.}, seed=43,
         branches={'La': {'Lalpha1': 9., 'Lalpha2': 1., 'Lbeta1': 4., 'Lbeta2': 2.},
-                  'Kr': {'Kalpha1': 8., 'Kalpha2': 4., 'Kbeta1': 3.}})
-    config.elements = ('Fe', 'La', 'Kr')
+                  'Kr': {'Kalpha1': 8., 'Kalpha2': 4., 'Kbeta1': 3.},
+                  'Re': {'Lalpha1': 7., 'Lalpha2': .7, 'Lbeta1': 3., 'Lbeta2': 1.5}})
+    config.elements = ('Fe', 'La', 'Kr', 'Re')
     config.fit_response = config.complete_atomic_lines = False
     config.element_selection = 'manual'
     config.quantification_method = method

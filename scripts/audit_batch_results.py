@@ -9,7 +9,7 @@ import json
 import sys
 import numpy as np
 import pandas as pd
-from xrf_analyzer.element_prior import LANTHANIDE_Z, NOBLE_GAS_Z, supported_for_reporting
+from xrf_analyzer.element_prior import LANTHANIDE_Z, NOBLE_GAS_REPORTING_Z, NOBLE_GAS_Z, supported_for_reporting
 
 
 def same_value(a, b):
@@ -72,8 +72,10 @@ def main(root):
         if 'Reportable' in candidates:
             reportable = set(candidates.loc[candidates.Reportable, 'Element'])
             check(possible <= reportable, 'Suppressed candidates leaked into possible-elements report')
+            noble_gas_group = (NOBLE_GAS_REPORTING_Z if summary.get('element_prior', {}).get('rhenium_uses_noble_gas_reporting')
+                               else NOBLE_GAS_Z)
             for parameter, group in (('lanthanide_reporting', candidates.Z.isin(LANTHANIDE_Z)),
-                                     ('noble_gas_reporting', candidates.Z.isin(NOBLE_GAS_Z))):
+                                     ('noble_gas_reporting', candidates.Z.isin(noble_gas_group))):
                 setting = summary['parameters'].get(parameter)
                 symbols = set(candidates.loc[group, 'Element'])
                 if isinstance(setting, bool) or setting == 'supported-only':

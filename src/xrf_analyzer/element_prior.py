@@ -7,6 +7,7 @@ import pandas as pd
 
 LANTHANIDE_Z = frozenset(range(57, 72))
 NOBLE_GAS_Z = frozenset((2, 10, 18, 36, 54, 86, 118))
+NOBLE_GAS_REPORTING_Z = NOBLE_GAS_Z | {75}  # Re shares the switch for pigment analysis.
 
 SYMBOLS = ('H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn '
            'Ga Ge As Se Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba '
@@ -61,12 +62,12 @@ def apply_reporting_policy(candidates, lanthanide_reporting=False, noble_gas_rep
     result = candidates.copy()
     unsupported = result.Status.ne('supported')
     hidden_lanthanides = result.Z.isin(LANTHANIDE_Z) & (unsupported | (not lanthanide_reporting))
-    hidden_gases = result.Z.isin(NOBLE_GAS_Z) & (unsupported | (not noble_gas_reporting))
-    result['Reportable'] = ~(hidden_lanthanides | hidden_gases)
+    hidden_noble_gas_group = result.Z.isin(NOBLE_GAS_REPORTING_Z) & (unsupported | (not noble_gas_reporting))
+    result['Reportable'] = ~(hidden_lanthanides | hidden_noble_gas_group)
     result['Reporting_Reason'] = ''
     result.loc[hidden_lanthanides, 'Reporting_Reason'] = (
         'lanthanide_requires_supported_identity' if lanthanide_reporting else 'lanthanide_reporting_disabled')
-    result.loc[hidden_gases, 'Reporting_Reason'] = (
+    result.loc[hidden_noble_gas_group, 'Reporting_Reason'] = (
         'noble_gas_requires_supported_identity' if noble_gas_reporting else 'noble_gas_reporting_disabled')
     result.loc[~result.Reportable, 'Reporting_Reason'] += '; hypothesis_retained_in_diagnostics'
     return result

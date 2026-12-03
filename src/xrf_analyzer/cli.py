@@ -39,7 +39,7 @@ def build_parser():
                    help='Include La-Lu candidates when True and report only supported identities (default: False)')
     p.add_argument('--noble-gas-reporting', '--noble_gas_reporting', type=_parse_bool,
                    metavar='True|False', default=argparse.SUPPRESS,
-                   help='Include group 18 candidates when True and report only supported identities (default: False)')
+                   help='Include group 18 and Re as candidates when True and report only supported identities (default: False)')
     p.add_argument('--possible-min-delta-deviance', type=float, default=argparse.SUPPRESS,
                    help='Possible-element reporting evidence floor (default 9); requires an observed principal peak; 0 restores the unfiltered pending list; supported identities and density unchanged')
     p.add_argument('--prior-tie-margin', type=float, default=argparse.SUPPRESS)
