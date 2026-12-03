@@ -208,7 +208,8 @@ def fit_spectrum(counts, energy, edges, background0, lines, config, delta_bound=
                [alpha_initial] if measured else []]
     if initial is not None and len(initial) == len(x0):
         x0 = np.array(initial, copy=True)
-    attempts, solutions = [], []
+    options = {'maxiter': config.max_iterations, 'ftol': 1e-12, 'gtol': 1e-5, 'maxls': 40}
+    solutions = []
     for attempt in range(2):
         start = x0.copy()
         if attempt:
@@ -216,15 +217,39 @@ def fit_spectrum(counts, energy, edges, background0, lines, config, delta_bound=
             start[beta_slice] = 0.1
         for j, (lo, hi) in enumerate(bounds):
             start[j] = np.clip(start[j], lo, np.inf if hi is None else hi)
-        opt = minimize(objective, start, jac=True, bounds=bounds, method='L-BFGS-B',
-                       options={'maxiter': config.max_iterations, 'ftol': 1e-12, 'gtol': 1e-5, 'maxls': 40})
-        attempts.append({'success': bool(opt.success), 'message': str(opt.message),
-                         'iterations': int(opt.nit), 'objective': float(opt.fun)})
+        opt = minimize(objective, start, jac=True, bounds=bounds, method='L-BFGS-B', options=options)
         solutions.append(opt)
         if opt.success and np.isfinite(opt.fun):
             break
     valid = [o for o in solutions if o.success and np.isfinite(o.fun)]
     opt = min(valid or solutions, key=lambda o: o.fun if np.isfinite(o.fun) else np.inf)
+    if measured and not valid and np.isfinite(opt.fun) and np.isfinite(opt.x).all():
+        # When the raw parameter scales stall L-BFGS-B, balance the local
+        # curvature of the profiled likelihood and resume from its best point.
+        _, _, _, jac, profile = evaluate(opt.x)
+        curvature = (jac**2).T @ profile['information_weight']
+        curvature[beta_slice] += config.background_regularization
+        steps = 1/np.sqrt(np.maximum(curvature, 1.))
+        lower = np.array([lo for lo, _ in bounds])
+        upper = np.array([np.inf if hi is None else hi for _, hi in bounds])
+
+        def unscale(x):
+            return np.clip(x*steps, lower, upper)
+
+        def scaled_objective(x):
+            value, gradient = objective(unscale(x))
+            return value, gradient*steps
+
+        retry = minimize(scaled_objective, opt.x/steps, jac=True,
+                         bounds=list(zip(lower/steps, upper/steps)), method='L-BFGS-B', options=options)
+        retry.x = unscale(retry.x)
+        retry.parameter_scaling = 'profiled_fisher_diagonal'
+        solutions.append(retry)
+        if np.isfinite(retry.fun) and (retry.success or retry.fun < opt.fun):
+            opt = retry
+    attempts = [{'success': bool(o.success), 'message': str(o.message),
+                 'iterations': int(o.nit), 'objective': float(o.fun),
+                 'parameter_scaling': o.get('parameter_scaling')} for o in solutions]
     mu, bg, mat, jac, profile = evaluate(opt.x)
     t = opt.x[:n]*amp_scale
     components = mat[:, :n]*t[None, :]

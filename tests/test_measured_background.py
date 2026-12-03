@@ -21,8 +21,9 @@ def test_profile_matches_independent_numeric_background_optimization():
     assert derivative==pytest.approx(result['scale_gradient'],rel=1e-5)
 
 
-def test_global_scale_and_signal_recover_known_truth_with_noisy_reference():
-    cfg=AnalysisConfig(fit_response=False,background_degree=0)
+@pytest.mark.parametrize('max_iterations', [4000, 8])
+def test_global_scale_and_signal_recover_known_truth_with_noisy_reference(max_iterations):
+    cfg=AnalysisConfig(fit_response=False,background_degree=0,max_iterations=max_iterations)
     edges=np.arange(3.,15.001,.02);e=(edges[1:]+edges[:-1])/2
     line=LineCandidate(26,'Fe','Kalpha1',6.4,8.)
     b=8.+9000*gaussian_response(edges,10.,.08)
@@ -30,6 +31,12 @@ def test_global_scale_and_signal_recover_known_truth_with_noisy_reference():
     counts=rng.poisson(2+1.7*b+500*8*gaussian_response(edges,6.4,sigma_kev(6.4,cfg)))
     fit=fit_spectrum(counts,e,edges,np.full(len(e),2.),[line],cfg,background_counts=reference)
     assert fit.success
+    if max_iterations == 8:
+        first, second, retry = fit.attempts
+        assert not first['success'] and not second['success']
+        assert retry['success'] and retry['parameter_scaling'] == 'profiled_fisher_diagonal'
+        assert retry['objective'] < min(first['objective'], second['objective'])
+        assert retry['iterations'] <= max_iterations
     assert fit.background_scale==pytest.approx(1.7,rel=.05)
     assert fit.q[0]==pytest.approx(500,rel=.08)
     assert fit.background_scale_std>0
