@@ -19,7 +19,7 @@ from .peak_detection import detect_peaks
 from .manual_peaks import fit_requested_peaks
 from .element_prior import (LANTHANIDE_Z, NOBLE_GAS_REPORTING_Z, apply_reporting_policy, classification_table,
                             element_class, supported_for_reporting)
-from .candidate_reporting import filter_possible_candidates
+from .candidate_reporting import PENDING, filter_possible_candidates, review_high_energy_kalpha
 from .element_identification import identify_elements
 from .fit_model import fit_spectrum
 from .quantification import compute_relative_areal_density
@@ -187,9 +187,18 @@ def analyze(spectrum, calibration, sensitivity, output_dir=None, config=None, ba
                'Element_Class':element_class(symbol,config.element_prior),'Preferred_By_Prior':False}
         identification.candidates = pd.concat([identification.candidates, pd.DataFrame([row])], ignore_index=True)
     identification.candidates = identification.candidates.sort_values('Z').reset_index(drop=True)
+    regional_matches = review_high_energy_kalpha(identification, lines, peaks, counts, energy, edges, fit_config)
+    regional_symbols = {match['Element'] for match in regional_matches}
+    regional_rows = identification.candidates.Element.isin(regional_symbols)
+    identification.candidates.loc[regional_rows, 'Status'] = 'tentative'
+    identification.candidates.loc[regional_rows, 'ConfidenceNotes'] += (
+        '; high-energy Kalpha doublet measured in both local windows; regional evidence only')
     identification.candidates = apply_reporting_policy(identification.candidates, config.lanthanide_reporting,
                                                         config.noble_gas_reporting)
-    identification.candidates = filter_possible_candidates(identification.candidates, identification, peaks, fit_config)
+    identification.candidates = filter_possible_candidates(identification.candidates, identification, peaks, fit_config,
+                                                            regional_matches)
+    reportable = set(identification.candidates.loc[identification.candidates.Reportable, 'Element'])
+    regional_matches = [match for match in regional_matches if match['Element'] in reportable]
     bootstrap_info = {'requested': config.bootstrap, 'successful': 0, 'method': None}
     if config.bootstrap and fit.success and fit.symbols:
         rng = np.random.default_rng(config.seed)
@@ -266,8 +275,9 @@ def analyze(spectrum, calibration, sensitivity, output_dir=None, config=None, ba
         identification.candidates.loc[identification.candidates.Status=='supported','Global_Quantification_Status']='excitation_mismatch'
         reference_info = {'Element': None, 'selection_rule': 'excitation_mismatch_ratios_withheld', 'fraction_denominator_elements': []}
     accepted_symbols = set(identification.candidates.loc[identification.candidates.Status.isin(['supported', 'tentative']), 'Element'])
+    accepted_symbols -= {match['Element'] for match in regional_matches if match['Regional_Only']}
     selected_pairs = identification.pairings.loc[identification.pairings.Element.isin(accepted_symbols)]
-    assigned = set(selected_pairs.peak_id.astype(int))
+    assigned = set(selected_pairs.peak_id.astype(int)) | {match['Peak_ID'] for match in regional_matches}
     unassigned = peaks.loc[~peaks.peak_id.isin(assigned)].copy()
     dof = max(0, len(counts)-fit.n_parameters)
     residual = (counts-fit.model)/np.sqrt(fit.model)
@@ -287,7 +297,9 @@ def analyze(spectrum, calibration, sensitivity, output_dir=None, config=None, ba
         warnings.append('Zero-count spectrum: no elemental detections or quantitative ratios')
     if not (density.Quantification_Status == 'supported').any():
         warnings.append('No quantitatively valid elements; fraction denominator is empty; see separate identification statuses')
-    needs_confirmation=identification.candidates.loc[identification.candidates.Status.isin(['tentative','ambiguous','unidentifiable']) & identification.candidates.q_Fit.notna() & identification.candidates.Reportable,'Element'].tolist()
+    candidates = identification.candidates
+    needs_confirmation = candidates.loc[candidates.Status.isin(PENDING) & candidates.Reportable
+                                       & (candidates.q_Fit.notna() | candidates.Element.isin(regional_symbols)), 'Element'].tolist()
     if needs_confirmation:
         warnings.append('需要进一步确定（待定）的元素: '+', '.join(needs_confirmation)+'；不参与相对面密度计算')
     versions = {}
@@ -336,6 +348,7 @@ def analyze(spectrum, calibration, sensitivity, output_dir=None, config=None, ba
                    elements_need_confirmation=needs_confirmation,
                    excluded_from_density=identification.candidates.loc[~supported_for_reporting(identification.candidates),'Element'].tolist(),
                    local_branch_evidence=identification.branch_evidence,
+                   high_energy_kalpha_evidence=regional_matches,
                    low_z_kalpha_evidence=identification.low_z_evidence,
                    acquisition_cutoff=cutoff, response_initialization=response_initialization,
                    centroid_alignment=identification.alignment, atomic_completion=completion_audit,

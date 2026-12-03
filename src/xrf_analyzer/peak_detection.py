@@ -14,6 +14,15 @@ PEAK_COLUMNS = ['peak_id', 'channel', 'energy_keV', 'local_prominence', 'estimat
                 'area_std_counts', 'local_fit_status', 'local_deviance_per_dof']
 
 
+def high_energy_mask(energy):
+    return (energy >= 31.) & (energy <= 40.)
+
+
+def peak_candidate_threshold(energy, config):
+    return np.where(high_energy_mask(energy), min(3., config.candidate_threshold_sigma),
+                    config.candidate_threshold_sigma)
+
+
 def _local_fit(energy, edges, y, b0, centers0, sigmas0, nominal_sigmas, config, reference=None):
     alpha=getattr(config,'_background_scale',getattr(config,'_background_scale_initial',1.))
     if reference is not None:b0=np.maximum(b0-alpha*reference,.1)
@@ -108,7 +117,11 @@ def detect_peaks(channel, energy, edges, counts, background, config):
     width = float(np.median(np.diff(edges)))
     sig_chan = float(sigma_kev(np.median(energy), config))/width
     smooth = gaussian_filter1d(counts-background, max(.5, .5*sig_chan))
-    indices, props = find_peaks(smooth, prominence=max(.5, np.sqrt(np.median(background)+1)),
+    prominence = np.sqrt(np.median(background)+1)
+    # In the low-count tail, the background of the whole spectrum can hide
+    # weak local maxima before the Poisson significance test is even reached.
+    prominence = np.where(high_energy_mask(energy), np.minimum(prominence, np.sqrt(background+1)), prominence)
+    indices, props = find_peaks(smooth, prominence=prominence,
                                distance=max(1, int(sig_chan)))
     widths = peak_widths(smooth, indices, rel_height=.5)[0] if len(indices) else []
     proposals = []
@@ -139,7 +152,7 @@ def detect_peaks(channel, energy, edges, counts, background, config):
                             [p['nominal'] for p in proposals], config,
                             None if getattr(config,'_background_counts',None) is None else config._background_counts[a:b])
         for proposal, f in zip(proposals, fitted):
-            if not f['success'] or f['score'] < config.candidate_threshold_sigma:
+            if not f['success'] or f['score'] < peak_candidate_threshold(f['center'], config):
                 continue
             idx = proposal['idx']
             flags = ['poisson_fitted_centroid', 'local_score_not_global_p_value']

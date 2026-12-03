@@ -289,6 +289,8 @@ PY
 
 `spectrum_fit.png` 和 `<谱文件stem>_elements.png` 使用同一组峰标注。`supported` 元素用黑色，可报告的 `tentative` 元素用深灰色。同一峰匹配到两类元素时，标签分行显示。可报告的待定元素若未通过拟合贡献筛选，会优先标注在匹配度最高的主线峰处。
 
+自动识别在 31–40 keV 使用局部背景调整寻峰门槛，默认将峰显著性门槛从 3.5 降到 3.0，并保留用户设置的更低门槛。对 Ba 等元素在该区间重叠的 Kα 双线，程序会在两个局部窗口分别核查。通过核查的待定元素在两张图的同一观测峰处用灰色标注，证据可在 `fit_summary.json` 的 `high_energy_kalpha_evidence` 和 `peak_assignments.csv` 中查看。身份确认和相对面密度计算仍按原有标准执行。
+
 Ca诊断另有`calcium_analysis.json`及适用时的`calcium_region.png`。其它辅助文件以当前运行输出为准。
 
 ### 批量输出

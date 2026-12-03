@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 from .response import sigma_kev, FWHM_FACTOR
 from .element_prior import choose_by_evidence, element_class
+from .peak_detection import peak_candidate_threshold
 
 PAIR_COLUMNS = ['peak_id', 'Observed_Centroid_keV', 'Observed_Centroid_Std_keV', 'Z', 'Element', 'Branch',
                 'Reference_Energy_keV', 'Aligned_Energy_keV', 'Energy_Residual_keV', 'Match_Tolerance_keV',
@@ -78,6 +79,7 @@ def discover_elements(peaks, lines, auxiliary, energy, counts, config, fixed_del
     observed = peaks.energy_keV.to_numpy()
     uncertainty = np.nan_to_num(peaks.centroid_std_keV.to_numpy(), nan=.05) if 'centroid_std_keV' in peaks else np.full(m, .03)
     scores = peaks.approx_significance.to_numpy()
+    thresholds = peak_candidate_threshold(observed, config)
     weights = np.log1p(scores)**1.2
     if m:
         weights *= np.where(peaks.quality_flags.str.contains('broad_structure').to_numpy(), .45, 1.)
@@ -199,7 +201,7 @@ def discover_elements(peaks, lines, auxiliary, energy, counts, config, fixed_del
     if m and len(symbols):
         explained = np.max([cover[symbols.index(s)] for s in selected], axis=0) if selected else np.zeros(m)
         for j in range(m):
-            if explained[j] >= .5 or scores[j] < config.candidate_threshold_sigma or 'broad_structure' in peaks.iloc[j].quality_flags:
+            if explained[j] >= .5 or scores[j] < thresholds[j] or 'broad_structure' in peaks.iloc[j].quality_flags:
                 continue
             options = [(float(cover[i, j]-penalties[i]/6), symbols[i]) for i in range(len(symbols))
                        if cover[i, j] >= .3 and penalties[i] < 2 and symbols[i] != config.tube_target]

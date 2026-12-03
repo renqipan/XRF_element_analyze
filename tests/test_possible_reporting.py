@@ -4,14 +4,17 @@ from pathlib import Path
 from types import SimpleNamespace
 import json
 
+from matplotlib.figure import Figure
 import numpy as np
 import pandas as pd
 import pytest
 
-from xrf_analyzer.atomic_lines import LineCandidate
+from xrf_analyzer.atomic_lines import LineCandidate, load_sensitivity
 from xrf_analyzer.candidate_reporting import filter_possible_candidates
 from xrf_analyzer.config import AnalysisConfig
+from xrf_analyzer.peak_detection import detect_peaks
 from xrf_analyzer.pipeline import analyze
+from xrf_analyzer.response import gaussian_response, sigma_kev
 
 
 def _fixture(delta=6.5, anchored=True, status='tentative', branch=(), reviews=(), overlaps=()):
@@ -75,6 +78,68 @@ def test_supported_identity_is_unaffected_and_zero_restores_legacy_pending_polic
 def test_invalid_possible_floor_fails_before_fitting(value):
     with pytest.raises(ValueError, match='possible_min_delta_deviance'):
         AnalysisConfig(possible_min_delta_deviance=value).validate()
+
+
+def test_weak_peak_threshold_is_relaxed_only_in_high_energy_region():
+    channels = np.arange(601)
+    energy = channels*.075
+    edges = np.r_[energy-.0375, energy[-1]+.0375]
+    cfg = AnalysisConfig(fit_response=False, fwhm_ref_kev=.28)
+    background = np.full_like(energy, 8.)
+    counts = background + sum(36.*gaussian_response(edges, center, sigma_kev(center, cfg))
+                              for center in (26., 36.))
+    peaks = detect_peaks(channels, energy, edges, counts, background, cfg)
+    assert list(peaks.energy_keV) == pytest.approx([36.], abs=.05)
+    assert 3. <= peaks.iloc[0].approx_significance < cfg.candidate_threshold_sigma
+
+
+@pytest.mark.parametrize('tube_voltage', [50., 35.])
+def test_high_energy_ba_doublet_reporting_and_peak_labels(tmp_path, monkeypatch, tube_voltage):
+    root = Path(__file__).resolve().parents[1]
+    sensitivity = root/'data/xrf_relative_sensitivity.csv'
+    energy = np.arange(601)*.075
+    edges = np.r_[energy-.0375, energy[-1]+.0375]
+    cfg = AnalysisConfig(energy_range=(3, 40), elements=('Ba',), fit_response=False,
+                         fwhm_ref_kev=.28, complete_atomic_lines=False, tube_voltage_kv=tube_voltage)
+    expected = np.full_like(energy, 6.)
+    for line in load_sensitivity(sensitivity).lines:
+        if line.symbol == 'Ba' and line.branch.startswith('Kalpha'):
+            expected += 2000.*line.sensitivity_cm2_g*gaussian_response(
+                edges, line.energy_keV, sigma_kev(line.energy_keV, cfg))
+    counts = np.random.default_rng(71).poisson(expected)
+    spectrum = tmp_path/'sample.csv'
+    pd.DataFrame({'counts': counts}).to_csv(spectrum, index=False)
+    calibration = tmp_path/'calibration.csv'
+    calibration.write_text('channel,energy_keV\n0,0\n500,37.5\n')
+    labels = {}
+
+    def capture(figure, path, **kwargs):
+        labels[path.name] = [(text.get_text(), text.get_color(), text.xy[0])
+                             for text in figure.axes[0].texts if hasattr(text, 'xy')]
+
+    monkeypatch.setattr(Figure, 'savefig', capture)
+    output = tmp_path/'report'
+    result = analyze(spectrum, calibration, sensitivity, output_dir=output, config=cfg)
+    assert result['density'].empty
+    candidate = result['identification'].candidates.set_index('Element').loc['Ba']
+    evidence = result['summary']['high_energy_kalpha_evidence']
+    if tube_voltage == 35.:
+        assert candidate.Status == 'not_supported'
+        assert not evidence
+        assert not labels['spectrum_fit.png'] and not labels['sample_elements.png']
+        return
+
+    assert candidate.Status == 'tentative'
+    assert pd.isna(candidate.q_Fit)
+    assert result['summary']['elements_need_confirmation'] == ['Ba']
+    match, = evidence
+    center = match['Observed_Centroid_keV']
+    assert center == pytest.approx(32.1, abs=.12)
+    assert match['Regional_Only'] and match['DeltaDeviance'] >= cfg.possible_min_delta_deviance
+    assignments = pd.read_csv(output/'peak_assignments.csv').set_index('peak_id')
+    assignment = assignments.loc[match['Peak_ID']]
+    assert (assignment.Elements, assignment.Status, assignment.Branches) == ('Ba', 'tentative', 'Ba:Kalpha1;Ba:Kalpha2')
+    assert labels['spectrum_fit.png'] == labels['sample_elements.png'] == [('Ba', 'dimgray', pytest.approx(center, abs=.0375))]
 
 
 def test_real_reporting_tightening_preserves_every_fitted_parameter_and_density():

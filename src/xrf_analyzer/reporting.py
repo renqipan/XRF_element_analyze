@@ -5,6 +5,7 @@ import math
 import numpy as np
 import pandas as pd
 from scipy.special import ndtr, xlogy
+from .candidate_reporting import high_energy_matches_by_peak
 from .response import sigma_kev, FWHM_FACTOR, line_model_center
 
 LINE_COLUMNS = ['Z', 'Element', 'Branch', 'Reference_Energy_keV', 'Centroid_keV', 'FWHM_keV',
@@ -121,6 +122,9 @@ def export_analysis(result, output_dir):
     reportable_pairs = ident.pairings.loc[ident.pairings.Element.isin(reportable.Element)]
     active_symbols = set(reportable.loc[reportable.Status != 'not_supported', 'Element'])
     confirmed = set(reportable.loc[reportable.Status == 'supported', 'Element'])
+    regional_matches = result['summary'].get('high_energy_kalpha_evidence', [])
+    regional_by_peak = high_energy_matches_by_peak(regional_matches)
+    active_symbols -= {match['Element'] for match in regional_matches if match['Regional_Only']}
     assignments = []
     for _, peak in result['peaks'].iterrows():
         peak_pairs = reportable_pairs.loc[reportable_pairs.peak_id == peak.peak_id]
@@ -147,6 +151,14 @@ def export_analysis(result, output_dir):
             names=[primary]+[name for name in names if name!=primary]
         primary_information = float(np.sqrt(np.sum(fit.components[roi, fit.symbols.index(primary)]**2/fit.model[roi]))) if primary else 0.
         minor = sorted(set(chosen.Element)-set(names))
+        branches = {row.Element+':'+row.Branch for row in chosen.itertuples()}
+        regional = regional_by_peak.get(peak.peak_id, [])
+        for match in regional:
+            symbol = match['Element']
+            if symbol not in names:
+                names.append(symbol)
+            branches.update(symbol+':'+branch for branch in match['Branches'].split('+'))
+        primary = primary or (names[0] if names else '')
         alternatives = peak_pairs.loc[~peak_pairs.Selected_Element]
         assignments.append({'peak_id': int(peak.peak_id), 'Fitted_Centroid_keV': actual_center, 'Input_Center_keV':peak.energy_keV,
                             'Centroid_Std_keV': peak.centroid_std_keV,
@@ -154,11 +166,12 @@ def export_analysis(result, output_dir):
                             'Minor_Overlapping_Elements': ','.join(minor),
                             'Assignment_Model_Information_Score': primary_information,
                             'Preferred_By_Context_Prior':context_preferred,
-                            'Branches': ';'.join(sorted({r.Element+':'+r.Branch for _, r in chosen.iterrows()})),
+                            'Branches': ';'.join(sorted(branches)),
                             'Status': 'unassigned' if not names else ('supported' if len(firm) and primary_information >= result['config'].candidate_threshold_sigma else
-                                      ('ambiguous' if pairs.Element_Status.isin(['ambiguous', 'unidentifiable']).any() else 'tentative')),
+                                      ('ambiguous' if not pairs.empty and pairs.Element_Status.isin(['ambiguous', 'unidentifiable']).any() else 'tentative')),
                             'Alternative_Elements': ','.join(sorted(set(alternatives.Element))),
-                            'Notes': 'Observed complex center; unresolved branches share one evidence region'})
+                            'Notes': ('Observed complex center; unresolved branches share one evidence region'
+                                      + ('; high-energy Kalpha doublet is tentative regional evidence' if regional else ''))})
     pd.DataFrame(assignments, columns=['peak_id', 'Fitted_Centroid_keV', 'Centroid_Std_keV', 'Elements',
                  'Branches', 'Status', 'Alternative_Elements', 'Input_Center_keV', 'Primary_Element', 'Minor_Overlapping_Elements', 'Assignment_Model_Information_Score', 'Preferred_By_Context_Prior', 'Notes']).to_csv(out/'peak_assignments.csv', index=False)
     auxiliary = []

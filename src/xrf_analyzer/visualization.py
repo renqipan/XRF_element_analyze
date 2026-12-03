@@ -2,7 +2,7 @@ import numpy as np
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
-from .candidate_reporting import PRIMARY
+from .candidate_reporting import PRIMARY, high_energy_matches_by_peak
 from .element_prior import supported_for_reporting
 from .response import line_model_center
 
@@ -15,6 +15,9 @@ def _peak_element_labels(result):
         'supported': set(candidates.loc[supported_for_reporting(candidates), 'Element']),
         'tentative': set(candidates.loc[(candidates.Status == 'tentative') & candidates.Reportable, 'Element']),
     }
+    regional_matches = result.get('summary', {}).get('high_energy_kalpha_evidence', [])
+    regional_by_peak = high_energy_matches_by_peak(regional_matches)
+    regional_only = {match['Element'] for match in regional_matches if match['Regional_Only']}
     pairs = identification.pairings.loc[identification.pairings.Group_Affinity > 0]
     symbols_by_peak = pairs.groupby('peak_id').Element.agg(set).to_dict()
     principal_by_peak = pairs.loc[pairs.Branch.isin(PRIMARY)].groupby('peak_id').Element.agg(set).to_dict()
@@ -24,8 +27,9 @@ def _peak_element_labels(result):
     labels_by_peak = {}
 
     for peak in result['peaks'].itertuples(index=False):
-        paired = symbols_by_peak.get(peak.peak_id)
-        if not paired:
+        paired = symbols_by_peak.get(peak.peak_id, set()) - regional_only
+        regional = regional_by_peak.get(peak.peak_id, [])
+        if not paired and not regional:
             continue
         center = peak.energy_keV
         if config.find_peaks is not None and config.find_peaks_axis == 'reference':
@@ -50,6 +54,9 @@ def _peak_element_labels(result):
             minimum = .1*strongest if peak.approx_significance >= 10 else .1*max(strongest, peak_height)
             labels[status] = sorted((symbol for symbol, value in contributions.items() if value >= minimum),
                                     key=lambda symbol: (-contributions[symbol], symbol))
+        for match in regional:
+            if match['Element'] not in labels['tentative']:
+                labels['tentative'].append(match['Element'])
 
     # A reportable tentative identity can have local evidence even when its global fitted area is zero.
     labeled_tentative = {symbol for labels in labels_by_peak.values() for symbol in labels['tentative']}
