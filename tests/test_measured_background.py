@@ -1,3 +1,4 @@
+from matplotlib.figure import Figure
 import numpy as np
 import pandas as pd
 import pytest
@@ -44,7 +45,7 @@ def test_global_scale_and_signal_recover_known_truth_with_noisy_reference(max_it
     assert fit.deviance>=fit.sample_deviance
 
 
-def test_background_environment_element_is_not_sample_composition(synthetic,tmp_path):
+def test_background_environment_element_is_not_sample_composition(synthetic, tmp_path, monkeypatch):
     spectrum,cal,sensitivity,cfg,_,lines=synthetic({'Fe':500.})
     cfg.elements=('Fe','Cu');cfg.fit_response=False;cfg.estimate_resolution_from_peaks=False
     c=np.arange(1001);edges=(np.arange(1002)-.5)*.02
@@ -58,12 +59,23 @@ def test_background_environment_element_is_not_sample_composition(synthetic,tmp_
     pd.DataFrame({'channel':c,'counts':rng.poisson(signal+1.5*background)}).to_csv(spectrum,index=False)
     path=tmp_path/'background.csv'
     pd.DataFrame({'channel':c,'counts':rng.poisson(background)}).to_csv(path,index=False)
-    result=analyze(spectrum,cal,sensitivity,config=cfg,background_spectrum=path)
+    labels = []
+    savefig = Figure.savefig
+
+    def capture(figure, output, **kwargs):
+        if output.name == 'spectrum_fit.png':
+            labels.extend(line.get_label() for line in figure.axes[0].lines)
+        savefig(figure, output, **kwargs)
+
+    monkeypatch.setattr(Figure, 'savefig', capture)
+    result=analyze(spectrum,cal,sensitivity,output_dir=tmp_path/'report',config=cfg,background_spectrum=path)
     candidates=result['identification'].candidates.set_index('Element')
     assert candidates.loc['Fe','Status']=='supported'
     assert candidates.loc['Cu','Status']!='supported'
     assert result['summary']['measured_background']['scale']==pytest.approx(1.5,rel=.1)
     assert result['density'].set_index('Element').loc['Fe','q_Area']==pytest.approx(500,rel=.15)
+    assert {'Total Poisson model', 'SNIP initial background', 'Fitted continuous background'} <= set(labels)
+    assert not any(label.startswith('Measured background') for label in labels)
 
 
 def test_background_profile_can_recover_a_missed_strong_candidate(synthetic, tmp_path, monkeypatch):
