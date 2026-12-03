@@ -1,5 +1,6 @@
 import numpy as np
 import pandas as pd
+from .element_prior import supported_for_reporting
 from .uncertainty import ratio_interval
 
 DENSITY_COLUMNS = ['Z', 'Element', 'Element_Status', 'q_Fit', 'Relative_to_Reference',
@@ -13,7 +14,8 @@ def compute_relative_areal_density(identification, reference_element=None, local
     if local_quantification is not None:
         return _area_density(identification, local_quantification, reference_element)
     fit, candidates = identification.fit, identification.candidates
-    usable = candidates[(candidates.Status == 'supported') & (candidates.Quantification_Status == 'supported') & (candidates.q_Fit > 0)
+    candidates = candidates.loc[supported_for_reporting(candidates)]
+    usable = candidates[(candidates.Quantification_Status == 'supported') & (candidates.q_Fit > 0)
                         & candidates.q_Std.notna()] if fit.success else candidates.iloc[:0]
     supported = usable.Element.tolist()
     reference_note = 'requested reference' if reference_element else 'minimum relative q standard error among supported identifiable elements'
@@ -25,7 +27,7 @@ def compute_relative_areal_density(identification, reference_element=None, local
     denominator = sum(fit.q[fit.symbols.index(s)] for s in supported)
     rows = []
     for _, c in candidates.iterrows():
-        if c.Element not in fit.symbols or c.Status != 'supported':
+        if c.Element not in fit.symbols:
             continue
         ratio = uncertainty = low = high = fraction = None
         if c.Element in supported:
@@ -59,8 +61,9 @@ def _area_density(identification, local, reference_element):
     q = estimates.q_Area.to_numpy(dtype=float)
     supported = []
     candidates = identification.candidates
+    candidates = candidates.loc[supported_for_reporting(candidates)]
     for candidate in candidates.itertuples(index=False):
-        if candidate.Status != 'supported' or candidate.Element not in lookup.index:
+        if candidate.Element not in lookup.index:
             continue
         row = lookup.loc[candidate.Element]
         if (row.Quantification_Status in ('supported','local_area_estimate') and
@@ -78,7 +81,7 @@ def _area_density(identification, local, reference_element):
     denominator = sum(float(lookup.loc[s,'q_Area']) for s in supported)
     rows = []
     for candidate in candidates.itertuples(index=False):
-        if candidate.Status != 'supported' or candidate.Element not in identification.fit.symbols:
+        if candidate.Element not in identification.fit.symbols:
             continue
         estimate = lookup.loc[candidate.Element] if candidate.Element in lookup.index else None
         measurable = candidate.Element in supported

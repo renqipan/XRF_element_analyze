@@ -16,6 +16,7 @@ import pandas as pd
 from .cli import build_parser as build_analysis_parser
 from .config import AnalysisConfig
 from .console import print_failed_summary
+from .element_prior import supported_for_reporting
 from .manual_peaks import parse_peak_energies
 from .pipeline import analyze
 from .quantification import DENSITY_COLUMNS
@@ -144,7 +145,7 @@ def run_batch(input_dir, output_dir, calibration, sensitivity, config=None):
             result = analyze(spectrum, calibration, sensitivity, destination, cfg)
             report = result['summary']
             candidates = result['identification'].candidates
-            supported = candidates.loc[candidates.Status == 'supported', 'Element'].tolist()
+            supported = candidates.loc[supported_for_reporting(candidates), 'Element'].tolist()
             possible = report.get('elements_need_confirmation', [])
             successful_fit = report['fit_status'] == 'success'
             figure = destination/(spectrum.stem+'_elements.png')
@@ -164,7 +165,8 @@ def run_batch(input_dir, output_dir, calibration, sensitivity, config=None):
             # Defense in depth: no tentative/ambiguous element can enter this table,
             # even if a caller supplies a broader diagnostic frame as result['density'].
             densities = result['density']
-            densities = densities.loc[densities.Element_Status == 'supported'] if not densities.empty else densities
+            if not densities.empty:
+                densities = densities.loc[densities.Element.isin(supported) & (densities.Element_Status == 'supported')]
             if not successful_fit:
                 densities = densities.iloc[:0]
             if not densities.empty:

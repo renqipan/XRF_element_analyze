@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from xrf_analyzer.batch import format_density_summary
+from xrf_analyzer.batch import format_density_summary, run_batch
 from xrf_analyzer.config import AnalysisConfig
 from xrf_analyzer.pipeline import analyze
 from xrf_analyzer.visualization import make_elements_plot, make_plots
@@ -95,3 +95,70 @@ def test_both_images_label_same_peaks_with_identity_colors(plot, filename, tmp_p
     ]
     assert labels[1].get_position()[1] > labels[0].get_position()[1]
     assert (tmp_path/filename).is_file()
+
+
+@pytest.mark.parametrize('lanthanides,noble_gases,method,expected', [
+    (False, False, 'local-peaks', {'Fe'}),
+    (True, False, 'local-peaks', {'Fe', 'La'}),
+    (False, True, 'local-peaks', {'Fe', 'Kr'}),
+    (True, True, 'global-template', {'Fe', 'La', 'Kr'}),
+])
+def test_reporting_switches_filter_batch_reports_and_peak_labels(synthetic, tmp_path, monkeypatch,
+                                                        lanthanides, noble_gases, method, expected):
+    spectrum, calibration, sensitivity, config, _, _ = synthetic(
+        {'Fe': 500., 'La': 650., 'Kr': 750.},
+        branches={'La': {'Lalpha1': 9., 'Lalpha2': 1., 'Lbeta1': 4., 'Lbeta2': 2.},
+                  'Kr': {'Kalpha1': 8., 'Kalpha2': 4., 'Kbeta1': 3.}})
+    config.elements = ('Fe', 'La', 'Kr')
+    config.fit_response = config.complete_atomic_lines = False
+    config.element_selection = 'manual'
+    config.quantification_method = method
+    config.lanthanide_reporting, config.noble_gas_reporting = lanthanides, noble_gases
+    source = tmp_path/'input'
+    source.mkdir()
+    (source/spectrum.name).write_bytes(spectrum.read_bytes())
+    output = tmp_path/'out'
+    figures = {}
+    savefig = Figure.savefig
+
+    def capture(figure, path, **kwargs):
+        figures[path.name] = figure
+        savefig(figure, path, **kwargs)
+
+    monkeypatch.setattr(Figure, 'savefig', capture)
+    manifest = run_batch(source, output, calibration, sensitivity, config)
+    assert manifest['failures'] == 0
+    assert set(manifest['samples'][0]['Supported_Elements'].split(',')) == expected
+    sample_dir = output/'spectra'/spectrum.name
+    candidates = pd.read_csv(sample_dir/'element_candidates.csv')
+    assert set(candidates.Element) == expected
+    assert set(candidates.loc[candidates.Status.eq('supported'), 'Element']) == expected
+    assert set(pd.read_csv(sample_dir/'fit_components.csv').columns) == {'energy_keV'} | expected
+    assert set(pd.read_csv(sample_dir/'peak_line_matches.csv').Element) <= expected
+    density = pd.read_csv(sample_dir/'relative_areal_density.csv')
+    assert set(density.Element) == expected
+    assert set(density.Reference_Element) <= expected
+    assert density.Fraction_among_Reported_Elements.sum() == pytest.approx(1.)
+    assignments = pd.read_csv(sample_dir/'peak_assignments.csv')
+    assert set(assignments.Elements.dropna().str.split(',').explode()) == expected
+
+    fit_ax = figures['spectrum_fit.png'].axes[0]
+    elements_ax = figures[spectrum.stem + '_elements.png'].axes[0]
+    for ax in (fit_ax, elements_ax):
+        assert {symbol for text in ax.texts if hasattr(text, 'xy') for symbol in text.get_text().split('/')} == expected
+    assert {line.get_label().split()[0] for line in fit_ax.lines if line.get_label().endswith(' (supported)')} == expected
+
+
+def test_disabled_group_only_whitelist_can_export_an_empty_candidate_report(synthetic, tmp_path):
+    spectrum, calibration, sensitivity, config, _, _ = synthetic(
+        {'Kr': 750.}, branches={'Kr': {'Kalpha1': 8., 'Kalpha2': 4., 'Kbeta1': 3.}})
+    config.elements = ('Kr',)
+    config.element_selection = 'manual'
+    output = tmp_path/'out'
+    result = analyze(spectrum, calibration, sensitivity, output, config)
+    assert result['summary']['fit_status'] == 'success'
+    assert result['identification'].candidates.empty
+    assert not result['identification'].fit.symbols
+    assert pd.read_csv(output/'peak_assignments.csv').Status.eq('unassigned').all()
+    assert (output/'spectrum_fit.png').is_file()
+    assert (output/(spectrum.stem + '_elements.png')).is_file()

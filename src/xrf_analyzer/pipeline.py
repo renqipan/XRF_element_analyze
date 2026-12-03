@@ -17,7 +17,8 @@ from .response import sigma_kev, gaussian_response, FWHM_FACTOR
 from .baseline import snip_background
 from .peak_detection import detect_peaks
 from .manual_peaks import fit_requested_peaks
-from .element_prior import classification_table, element_class, apply_reporting_policy
+from .element_prior import (LANTHANIDE_Z, NOBLE_GAS_Z, apply_reporting_policy, classification_table,
+                            element_class, supported_for_reporting)
 from .candidate_reporting import filter_possible_candidates
 from .element_identification import identify_elements
 from .fit_model import fit_spectrum
@@ -41,7 +42,18 @@ def analyze(spectrum, calibration, sensitivity, output_dir=None, config=None, ba
     spec = load_spectrum(spectrum, config.channel_start, config.fill_missing_channels)
     cal = fit_linear_calibration(calibration, FWHM_FACTOR*float(sigma_kev(6., config)), config.strict_calibration)
     table = load_sensitivity(sensitivity)
-    atomic_lines, auxiliary_lines, completion_audit = complete_transitions(table.lines, config)
+    disabled_groups = set()
+    if not config.lanthanide_reporting:
+        disabled_groups.update(LANTHANIDE_Z)
+    if not config.noble_gas_reporting:
+        disabled_groups.update(NOBLE_GAS_Z)
+    eligible_lines, exclusions = [], []
+    for line in table.lines:
+        if line.Z in disabled_groups:
+            exclusions.append({'Element': line.symbol, 'Branch': line.branch, 'reason': 'element_group_disabled'})
+        else:
+            eligible_lines.append(line)
+    atomic_lines, auxiliary_lines, completion_audit = complete_transitions(eligible_lines, config)
     cutoff = infer_hard_lower_cutoff(spec, cal, config)
     warnings = list(spec.metadata.get('warnings', [])) + cal.warnings + table.warnings
     energy_all = cal.energy(spec.channel)
@@ -105,7 +117,7 @@ def analyze(spectrum, calibration, sensitivity, output_dir=None, config=None, ba
         response_initialization['broad_flags_before_update']=old_broad
         response_initialization['broad_flags_after_update']=int(peaks.quality_flags.str.contains('broad_structure').sum())
         response_initialization['peak_quality_response']='empirically_initialized_resolution'
-    lines, exclusions = [], []
+    lines = []
     fit_config._background_counts=measured_counts
     fit_config._background_scale_initial=config._background_scale_initial
     # Use declared measurement metadata when no voltage is configured; never
@@ -144,11 +156,13 @@ def analyze(spectrum, calibration, sensitivity, output_dir=None, config=None, ba
         background_info.update(scale=fit.background_scale,scale_std=fit.background_scale_std,
                                scale_uncertainty_status=fit.background_scale_uncertainty_status,
                                sample_deviance=fit.sample_deviance,joint_deviance=fit.joint_deviance)
-    # Keep all rows in the sensitivity table, even when there are no usable branches.
+    # Retain eligible elements without usable branches as diagnostic rows.
     for symbol in sorted({s['Element'] for s in table.states} - set(identification.candidates.Element)):
         if config.elements and symbol not in config.elements or symbol in config.exclude_elements:
             continue
         z = validate_symbol(symbol)
+        if z in disabled_groups:
+            continue
         row = {'Z': z, 'Element': symbol, 'Status': 'unidentifiable', 'NumObservableLines': 0,
                'NumIndependentEvidenceRegions': 0, 'OverlapFlag': False,
                'ConfidenceNotes': 'No positive measurable branches in analysis range; not evidence of absence',
@@ -199,9 +213,7 @@ def analyze(spectrum, calibration, sensitivity, output_dir=None, config=None, ba
         from .local_quantification import fit_local_quantification
         local_quantification=fit_local_quantification(identification,counts,energy,edges,fit_config)
         local_lookup=local_quantification['elements'].set_index('Element')
-        for symbol in identification.candidates.loc[identification.candidates.Status=='supported','Element']:
-            row=local_lookup.loc[symbol] if symbol in local_lookup.index else None
-            status=row.Quantification_Status if row is not None else 'local_area_not_estimable'
+        for symbol, status in local_lookup.Quantification_Status.items():
             if status=='local_area_estimate':status='supported'
             identification.candidates.loc[identification.candidates.Element==symbol,'Quantification_Status']=status
     density, reference_info = compute_relative_areal_density(identification, config.reference_element,local_quantification)
@@ -256,7 +268,7 @@ def analyze(spectrum, calibration, sensitivity, output_dir=None, config=None, ba
         warnings.append('%d observed features remain unassigned; review scattering, artifacts, or incomplete atomic dictionary' % len(unassigned))
     if counts.sum() == 0:
         warnings.append('Zero-count spectrum: no elemental detections or quantitative ratios')
-    if not (identification.candidates.Quantification_Status == 'supported').any():
+    if not (density.Quantification_Status == 'supported').any():
         warnings.append('No quantitatively valid elements; fraction denominator is empty; see separate identification statuses')
     needs_confirmation=identification.candidates.loc[identification.candidates.Status.isin(['tentative','ambiguous','unidentifiable']) & identification.candidates.q_Fit.notna() & identification.candidates.Reportable,'Element'].tolist()
     if needs_confirmation:
@@ -299,12 +311,12 @@ def analyze(spectrum, calibration, sensitivity, output_dir=None, config=None, ba
                        'lanthanide_reporting':config.lanthanide_reporting,
                        'noble_gas_reporting':config.noble_gas_reporting,
                        'suppressed_lanthanide_candidates':identification.candidates.loc[
-                           identification.candidates.Z.between(57,71) & ~identification.candidates.Reportable & identification.candidates.Status.isin(['tentative','ambiguous','unidentifiable']) & identification.candidates.q_Fit.notna(), 'Element'].tolist(),
+                           identification.candidates.Z.isin(LANTHANIDE_Z) & ~identification.candidates.Reportable & identification.candidates.Status.ne('not_supported') & identification.candidates.q_Fit.notna(), 'Element'].tolist(),
                        'suppressed_noble_gas_candidates':identification.candidates.loc[
-                           identification.candidates.Z.isin([2,10,18,36,54,86,118]) & ~identification.candidates.Reportable & identification.candidates.Status.isin(['tentative','ambiguous','unidentifiable']) & identification.candidates.q_Fit.notna(), 'Element'].tolist(),
+                           identification.candidates.Z.isin(NOBLE_GAS_Z) & ~identification.candidates.Reportable & identification.candidates.Status.ne('not_supported') & identification.candidates.q_Fit.notna(), 'Element'].tolist(),
                        'reporting_policy_does_not_modify_fit_or_establish_absence':True},
                    elements_need_confirmation=needs_confirmation,
-                   excluded_from_density=identification.candidates.loc[identification.candidates.Status!='supported','Element'].tolist(),
+                   excluded_from_density=identification.candidates.loc[~supported_for_reporting(identification.candidates),'Element'].tolist(),
                    local_branch_evidence=identification.branch_evidence,
                    low_z_kalpha_evidence=identification.low_z_evidence,
                    acquisition_cutoff=cutoff, response_initialization=response_initialization,

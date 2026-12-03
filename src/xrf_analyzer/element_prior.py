@@ -5,6 +5,9 @@ limits, calibrated probabilities, or a whitelist. Strong data always wins.
 """
 import pandas as pd
 
+LANTHANIDE_Z = frozenset(range(57, 72))
+NOBLE_GAS_Z = frozenset((2, 10, 18, 36, 54, 86, 118))
+
 SYMBOLS = ('H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn '
            'Ga Ge As Se Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba '
            'La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf Ta W Re Os Ir Pt Au Hg Tl Pb Bi '
@@ -49,19 +52,21 @@ def classification_table(profile='general'):
                          for z, symbol in enumerate(SYMBOLS, 1)])
 
 
-def apply_reporting_policy(candidates, lanthanide_reporting='supported-only', noble_gas_reporting='supported-only'):
-    """Keep spectral hypotheses intact; gate their display in the application.
+def supported_for_reporting(candidates):
+    return candidates.Status.eq('supported') & candidates.get('Reportable', True)
 
-    La through Lu and group 18 remain in fits and the full diagnostic table. A suppressed
-    candidate is not an experimentally established absence.
-    """
+
+def apply_reporting_policy(candidates, lanthanide_reporting=False, noble_gas_reporting=False):
+    """Set visibility while retaining the fit and diagnostic identity statuses."""
     result = candidates.copy()
-    hidden = (result.Z.between(57, 71) & result.Status.ne('supported')
-              if lanthanide_reporting == 'supported-only' else pd.Series(False, index=result.index))
-    gas_hidden = (result.Z.isin([2, 10, 18, 36, 54, 86, 118]) & result.Status.ne('supported')
-                  if noble_gas_reporting == 'supported-only' else pd.Series(False, index=result.index))
-    result['Reportable'] = ~(hidden | gas_hidden)
+    unsupported = result.Status.ne('supported')
+    hidden_lanthanides = result.Z.isin(LANTHANIDE_Z) & (unsupported | (not lanthanide_reporting))
+    hidden_gases = result.Z.isin(NOBLE_GAS_Z) & (unsupported | (not noble_gas_reporting))
+    result['Reportable'] = ~(hidden_lanthanides | hidden_gases)
     result['Reporting_Reason'] = ''
-    result.loc[hidden, 'Reporting_Reason'] = 'lanthanide_requires_supported_identity; hypothesis_retained_in_diagnostics'
-    result.loc[gas_hidden, 'Reporting_Reason'] = 'noble_gas_requires_supported_identity; hypothesis_retained_in_diagnostics'
+    result.loc[hidden_lanthanides, 'Reporting_Reason'] = (
+        'lanthanide_requires_supported_identity' if lanthanide_reporting else 'lanthanide_reporting_disabled')
+    result.loc[hidden_gases, 'Reporting_Reason'] = (
+        'noble_gas_requires_supported_identity' if noble_gas_reporting else 'noble_gas_reporting_disabled')
+    result.loc[~result.Reportable, 'Reporting_Reason'] += '; hypothesis_retained_in_diagnostics'
     return result

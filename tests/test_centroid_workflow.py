@@ -103,7 +103,8 @@ def test_shared_gain_and_offset_recover_linear_centroid_drift():
 def test_real_spectrum_multibranch_identity_and_auditable_pairings(tmp_path):
     result = analyze(ROOT/'SDD_Spectrum/shafa_50kv_20uA.mca', ROOT/'data/calibration.csv',
                      ROOT/'data/xrf_relative_sensitivity.csv', tmp_path/'out',
-                     AnalysisConfig(energy_range=(1, 40), tube_voltage_kv=50))
+                     AnalysisConfig(energy_range=(1, 40), tube_voltage_kv=50,
+                                    lanthanide_reporting=True, noble_gas_reporting=True))
     c = result['identification'].candidates.set_index('Element')
     assert c.loc['Fe', 'Status'] == 'supported'
     assert c.loc['Pb', 'Status'] == 'supported'

@@ -142,6 +142,7 @@ def test_fit_failure_does_not_report_quantities(synthetic):
 
 def test_pb_with_overlapped_beta_region(synthetic):
     data = synthetic({'Pb': 1500., 'Kr': 4500.}, branches={'Kr': {'Kalpha1': 8., 'Kalpha2': 4., 'Kbeta1': 1.2}})
+    data[3].noble_gas_reporting = True
     result = run(data)
     assert status(result, 'Pb') == 'supported'
     lb = next(l.energy_keV for l in data[-1] if l.symbol == 'Pb' and l.branch == 'Lbeta1')

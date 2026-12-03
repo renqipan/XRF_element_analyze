@@ -117,12 +117,14 @@ def export_analysis(result, output_dir):
                  'Local_Response_Profiled','Local_Profile_Failure','Method']).to_csv(out/'branch_ratio_evidence.csv',index=False)
     ident.pairings.to_csv(out/'peak_line_matches.csv', index=False)
     ident.pattern_rankings.to_csv(out/'element_pattern_scores.csv', index=False)
+    reportable = ident.candidates.loc[ident.candidates.Reportable]
+    reportable_pairs = ident.pairings.loc[ident.pairings.Element.isin(reportable.Element)]
+    active_symbols = set(reportable.loc[reportable.Status != 'not_supported', 'Element'])
+    confirmed = set(reportable.loc[reportable.Status == 'supported', 'Element'])
     assignments = []
     for _, peak in result['peaks'].iterrows():
-        active_symbols = set(ident.candidates.loc[ident.candidates.Status != 'not_supported', 'Element'])
-        pairs = ident.pairings.loc[(ident.pairings.peak_id == peak.peak_id) & ident.pairings.Selected_Element
-                                  & ident.pairings.Element.isin(active_symbols)]
-        confirmed = set(ident.candidates.loc[ident.candidates.Status == 'supported', 'Element'])
+        peak_pairs = reportable_pairs.loc[reportable_pairs.peak_id == peak.peak_id]
+        pairs = peak_pairs.loc[peak_pairs.Selected_Element & peak_pairs.Element.isin(active_symbols)]
         firm = pairs.loc[pairs.Element.isin(confirmed)]
         chosen = firm if len(firm) else pairs
         actual_center=peak.energy_keV
@@ -135,14 +137,17 @@ def export_analysis(result, output_dir):
         names = sorted((symbol for symbol in contributions if contributions[symbol] >= .1*maximum and maximum > 0),
                        key=lambda symbol: contributions[symbol], reverse=True)
         primary = names[0] if names else ''
-        preferred=chosen.loc[chosen.Preferred_By_Prior.fillna(False),'Element'].unique().tolist()
-        context_preferred=preferred[0] if not len(firm) and len(preferred)==1 else ''
+        context_preferred = ''
+        if firm.empty and not chosen.empty:
+            preferred = chosen.loc[chosen.Preferred_By_Prior.fillna(False), 'Element'].unique()
+            if len(preferred) == 1:
+                context_preferred = preferred[0]
         if context_preferred:
             primary=context_preferred
             names=[primary]+[name for name in names if name!=primary]
         primary_information = float(np.sqrt(np.sum(fit.components[roi, fit.symbols.index(primary)]**2/fit.model[roi]))) if primary else 0.
         minor = sorted(set(chosen.Element)-set(names))
-        alternatives = ident.pairings.loc[(ident.pairings.peak_id == peak.peak_id) & ~ident.pairings.Selected_Element]
+        alternatives = peak_pairs.loc[~peak_pairs.Selected_Element]
         assignments.append({'peak_id': int(peak.peak_id), 'Fitted_Centroid_keV': actual_center, 'Input_Center_keV':peak.energy_keV,
                             'Centroid_Std_keV': peak.centroid_std_keV,
                             'Elements': ','.join(names), 'Primary_Element': primary,

@@ -1,13 +1,14 @@
 """Human-readable terminal results shared by single and directory analysis."""
 from pathlib import Path
 import math
+from .element_prior import supported_for_reporting
 
 
 def print_run_summary(result, stream=None):
     summary = result['summary']
     filename = Path(summary['input_files']['sample_spectrum']['path']).name
     candidates = result['identification'].candidates
-    supported = candidates.loc[candidates.Status == 'supported', 'Element'].tolist()
+    supported = candidates.loc[supported_for_reporting(candidates), 'Element'].tolist()
     possible = summary.get('elements_need_confirmation', [])
     print('\n样品：' + filename, file=stream, flush=True)
     print('确定存在（证据支持）：' + (', '.join(supported) or '无'), file=stream)

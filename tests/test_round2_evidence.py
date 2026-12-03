@@ -52,9 +52,9 @@ def test_supported_element_does_not_free_individual_unknown_shell_lines():
     assert [g for g in nuisance if not g['auxiliary']][0]['confirmed']
 
 
-@pytest.mark.parametrize('policy', ['supported-only', 'all-candidates'])
-@pytest.mark.parametrize('gas_policy', ['supported-only', 'all-candidates'])
-def test_rare_group_policy_preserves_fits_and_strong_rare_elements(policy, gas_policy):
+@pytest.mark.parametrize('lanthanides', [False, True])
+@pytest.mark.parametrize('noble_gases', [False, True])
+def test_rare_group_policy_preserves_identity_and_reports_only_enabled_supported_elements(lanthanides, noble_gases):
     candidates = pd.DataFrame([
         {'Z': 20, 'Element': 'Ca', 'Status': 'tentative', 'q_Fit': 3.},
         {'Z': 57, 'Element': 'La', 'Status': 'tentative', 'q_Fit': 4.},
@@ -65,25 +65,18 @@ def test_rare_group_policy_preserves_fits_and_strong_rare_elements(policy, gas_p
         {'Z': 54, 'Element': 'Xe', 'Status': 'supported', 'q_Fit': 500.},
         {'Z': 118, 'Element': 'Og', 'Status': 'unidentifiable', 'q_Fit': 1.}])
     original = candidates.copy(deep=True)
-    result = apply_reporting_policy(candidates, policy, gas_policy).set_index('Element')
-    assert result.loc['Ca', 'Reportable']
-    assert result.loc['Tb', 'Reportable']
-    assert result.loc['Tb', 'Status'] == 'supported'
-    assert bool(result.loc['Pm', 'Reportable']) == (policy == 'all-candidates')
-    assert bool(result.loc['La', 'Reportable']) == (policy == 'all-candidates')
-    assert bool(result.loc['Lu', 'Reportable']) == (policy == 'all-candidates')
-    assert result.loc['Xe', 'Reportable']
-    assert bool(result.loc['Ar', 'Reportable']) == (gas_policy == 'all-candidates')
-    assert bool(result.loc['Og', 'Reportable']) == (gas_policy == 'all-candidates')
+    result = apply_reporting_policy(candidates, lanthanides, noble_gases)
+    expected = {'Ca'} | ({'Tb'} if lanthanides else set()) | ({'Xe'} if noble_gases else set())
+    assert set(result.loc[result.Reportable, 'Element']) == expected
     pd.testing.assert_frame_equal(candidates, original)
-    pd.testing.assert_frame_equal(result.reset_index()[original.columns], original)
+    pd.testing.assert_frame_equal(result[original.columns], original)
 
 
-def test_invalid_lanthanide_policy_fails_before_analysis():
+def test_non_boolean_reporting_values_fail_before_analysis():
     with pytest.raises(ValueError, match='lanthanide_reporting'):
-        AnalysisConfig(lanthanide_reporting='erase-all').validate()
+        AnalysisConfig(lanthanide_reporting='supported-only').validate()
     with pytest.raises(ValueError, match='noble_gas_reporting'):
-        AnalysisConfig(noble_gas_reporting='erase-all').validate()
+        AnalysisConfig(noble_gas_reporting='all-candidates').validate()
 
 
 def test_strong_borrowed_minor_peaks_do_not_free_hypothetical_nuisance_lines():

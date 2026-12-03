@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def shafa_local_density(tmp_path_factory):
     settings = json.loads((ROOT/'configs/shafa.json').read_text())
     settings['quantification_method'] = 'local-peaks'
+    settings.update(lanthanide_reporting=True, noble_gas_reporting=True)
     return analyze(ROOT/'SDD_Spectrum/shafa_50kv_20uA.mca',
                    ROOT/'data/calibration.csv', ROOT/'data/xrf_relative_sensitivity.csv',
                    tmp_path_factory.mktemp('shafa_local_density'), AnalysisConfig(**settings))

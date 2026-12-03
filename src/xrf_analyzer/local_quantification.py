@@ -10,6 +10,7 @@ import pandas as pd
 from types import SimpleNamespace
 from scipy.optimize import minimize, nnls
 from scipy.special import xlogy
+from .element_prior import supported_for_reporting
 from .response import (sigma_kev, FWHM_FACTOR, line_model_center,
                        response_with_derivatives)
 
@@ -340,9 +341,9 @@ def _profile(target, groups, counts, energy, edges, config, radius, background_s
 
 
 def fit_local_quantification(identification, counts, energy, edges, config):
-    """Return primary-line A/S estimates and covariance for supported identities.
+    """Return primary-line A/S estimates and covariance for reportable supported identities.
 
-    ``elements`` has one row per supported fitted identity. Valid rows have
+    ``elements`` has one row per reportable supported fitted identity. Valid rows have
     Quantification_Status=local_area_estimate; rejected rows retain the reason.
     Covariance arrays use the DataFrame row order; invalid rows/columns are NaN.
     ``audit`` contains only JSON-serializable local-fit evidence.
@@ -362,7 +363,7 @@ def fit_local_quantification(identification, counts, energy, edges, config):
         'fisher_interior','fixed_parameter','provided_scale_standard_error'))
     groups = _groups(identification, config, edges)
     candidates = identification.candidates
-    supported = candidates.loc[(candidates.Status == 'supported') &
+    supported = candidates.loc[supported_for_reporting(candidates) &
                                candidates.Element.isin(identification.fit.symbols)]
     records, audit, chosen = [], [], []
     for candidate in supported.itertuples(index=False):

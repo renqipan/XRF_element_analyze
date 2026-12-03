@@ -9,6 +9,7 @@ import json
 import sys
 import numpy as np
 import pandas as pd
+from xrf_analyzer.element_prior import LANTHANIDE_Z, NOBLE_GAS_Z, supported_for_reporting
 
 
 def same_value(a, b):
@@ -66,17 +67,19 @@ def main(root):
         check((components.drop(columns=['energy_keV']).to_numpy()>=0).all(), 'Negative elemental component')
         check(np.allclose(spec.element_total_counts,components.drop(columns=['energy_keV']).sum(axis=1),
                           rtol=1e-11,atol=1e-9),'Element total != sum of exported element components')
-        supported = set(candidates.loc[candidates.Status=='supported','Element'])
+        supported = set(candidates.loc[supported_for_reporting(candidates), 'Element'])
         possible = set(summary['elements_need_confirmation'])
         if 'Reportable' in candidates:
             reportable = set(candidates.loc[candidates.Reportable, 'Element'])
             check(possible <= reportable, 'Suppressed candidates leaked into possible-elements report')
-            if summary['parameters'].get('lanthanide_reporting') == 'supported-only':
-                lanthanides = set(candidates.loc[candidates.Z.between(57, 71), 'Element'])
-                check(not possible & lanthanides, 'Unconfirmed lanthanide was reported')
-            if summary['parameters'].get('noble_gas_reporting') == 'supported-only':
-                gases = set(candidates.loc[candidates.Z.isin([2,10,18,36,54,86,118]), 'Element'])
-                check(not possible & gases, 'Unconfirmed noble gas was reported')
+            for parameter, group in (('lanthanide_reporting', candidates.Z.isin(LANTHANIDE_Z)),
+                                     ('noble_gas_reporting', candidates.Z.isin(NOBLE_GAS_Z))):
+                setting = summary['parameters'].get(parameter)
+                symbols = set(candidates.loc[group, 'Element'])
+                if isinstance(setting, bool) or setting == 'supported-only':
+                    check(not possible & symbols, 'Unconfirmed element was reported under '+parameter)
+                if setting is False:
+                    check(not symbols, 'Disabled element was included as a candidate under '+parameter)
         check(set(density.Element)==supported, 'Density table contains non-supported/missing supported elements')
         check(set(filter(None,sample.Supported_Elements.split(',')))==supported,
               'Supported elements in sample TXT do not match candidate statuses')

@@ -3,6 +3,7 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 from .candidate_reporting import PRIMARY
+from .element_prior import supported_for_reporting
 from .response import line_model_center
 
 
@@ -11,7 +12,7 @@ def _peak_element_labels(result):
     fit = identification.fit
     candidates = identification.candidates
     symbols_by_status = {
-        'supported': set(candidates.loc[candidates.Status == 'supported', 'Element']),
+        'supported': set(candidates.loc[supported_for_reporting(candidates), 'Element']),
         'tentative': set(candidates.loc[(candidates.Status == 'tentative') & candidates.Reportable, 'Element']),
     }
     pairs = identification.pairings.loc[identification.pairings.Group_Affinity > 0]
@@ -85,13 +86,15 @@ def make_plots(result, out):
                 label='Measured background (scale=%.4g)' % fit.background_scale)
     if np.any(fit.scatter > 0):
         ax.plot(e, fit.scatter, '-.', color='tab:gray', lw=1., label='Instrument / scattering')
-    candidates = result['identification'].candidates
+    candidates = result['identification'].candidates.set_index('Element')
     colors = plt.get_cmap('tab20')
-    display = sorted(range(len(fit.symbols)), key=lambda i: fit.t[i], reverse=True)[:8]
+    visible = candidates.loc[candidates.Reportable & candidates.Status.ne('not_supported')].index
+    display = sorted((i for i, symbol in enumerate(fit.symbols) if symbol in visible),
+                     key=lambda i: fit.t[i], reverse=True)[:8]
     for rank, i in enumerate(display):
         symbol = fit.symbols[i]
-        status = candidates.loc[candidates.Element == symbol, 'Status'].iloc[0]
-        if status == 'not_supported' or fit.t[i] < max(5, y.sum()*1e-4):
+        status = candidates.loc[symbol, 'Status']
+        if fit.t[i] < max(5, y.sum()*1e-4):
             continue
         color = colors(rank % 20)
         style = '-' if status == 'supported' else '--'

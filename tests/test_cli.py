@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 import pytest
+from xrf_analyzer.batch import _configuration_from_analysis_cli
 from xrf_analyzer.cli import main, build_parser
 
 
@@ -35,8 +36,28 @@ def test_cli_analyzes_with_default_input_files(synthetic, tmp_path, monkeypatch)
                  '--elements', 'Fe', '--energy-range', '4', '8']) == 0
     summary = json.loads((out/'fit_summary.json').read_text())
     assert summary['fit_status'] == 'success'
+    assert summary['parameters']['lanthanide_reporting'] is False
+    assert summary['parameters']['noble_gas_reporting'] is False
     assert summary['input_files']['calibration']['path'] == str(data/'calibration.csv')
     assert summary['input_files']['sensitivity']['path'] == str(data/'xrf_relative_sensitivity.csv')
+
+
+def test_reporting_switches_use_boolean_values_and_cli_overrides_json(tmp_path, monkeypatch):
+    config = tmp_path/'config.json'
+    config.write_text(json.dumps({'lanthanide_reporting': True, 'noble_gas_reporting': False}))
+    options = ['--lanthanide-reporting', 'False', '--noble_gas_reporting=True']
+    seen = []
+
+    def capture(spectrum, calibration, sensitivity, output, settings):
+        seen.append(settings)
+        return {'summary': {'fit_status': 'success'}}
+
+    monkeypatch.setattr('xrf_analyzer.cli.analyze', capture)
+    assert main(['analyze', '--spectrum', 'sample.mca', '--output-dir', 'out', '--config', str(config)] + options) == 0
+    batch = _configuration_from_analysis_cli('cal.csv', 'sensitivity.csv', 'out', config, options)
+    for settings in (seen[0], batch):
+        assert settings.lanthanide_reporting is False
+        assert settings.noble_gas_reporting is True
 
 
 def test_cli_single_and_batch(synthetic, tmp_path):
