@@ -51,13 +51,14 @@ def test_elements_image_contains_raw_count_curve_and_black_supported_labels(synt
 ])
 def test_both_images_label_same_peaks_with_identity_colors(plot, filename, tmp_path, monkeypatch):
     energy = np.arange(5., 10.)
-    counts = np.array([10., 100., 10., 80., 10.])
+    counts = np.array([10., 100., 10., 80., 100.])
     symbols = ('Fe', 'Cu', 'Ni', 'As', 'Zn', 'Cd', 'Co')
     components = np.zeros((len(energy), len(symbols)))
     # At the first peak Ni explains less than 10% of the counts. At the second
     # peak it contributes substantially, but the peak significance is below 10.
     components[1] = [40., 20., 5., 20., 20., 0., 0.]
     components[3, 2] = 45.
+    components[4, [0, 2]] = [90., 1.]
     fit = SimpleNamespace(symbols=symbols, components=components, t=components.sum(axis=0),
                           model=counts, background=np.full_like(energy, 10.), scatter=np.zeros_like(energy))
     candidates = pd.DataFrame({'Element': symbols,
@@ -66,10 +67,12 @@ def test_both_images_label_same_peaks_with_identity_colors(plot, filename, tmp_p
                                'Reportable': [True, True, True, True, False, True, True]})
     # Cd has no global fit contribution and belongs at its principal peak.
     # Co has no valid pairing and cannot receive a peak label.
-    pairings = pd.DataFrame({'peak_id': [1]*len(symbols) + [2, 2], 'Element': [*symbols, 'Ni', 'Cd'],
-                             'Branch': ['Kalpha1']*5 + ['Kbeta1', 'Kalpha1', 'Kalpha1', 'Kalpha1'],
-                             'Group_Affinity': [1.] * 6 + [0., 1., .6]})
-    peaks = pd.DataFrame({'peak_id': [1, 2], 'energy_keV': [6., 8.], 'approx_significance': [20., 8.]})
+    pairings = pd.DataFrame({'peak_id': [1]*len(symbols) + [2, 2, 3, 3],
+                             'Element': [*symbols, 'Ni', 'Cd', 'Fe', 'Ni'],
+                             'Branch': ['Kalpha1']*5 + ['Kbeta1', 'Kalpha1', 'Kalpha1', 'Kalpha1', 'Kalpha1', 'Kbeta1'],
+                             'Group_Affinity': [1.] * 6 + [0., 1., .6, 1., 1.]})
+    peaks = pd.DataFrame({'peak_id': [1, 2, 3], 'energy_keV': [6., 8., 9.],
+                          'approx_significance': [20., 8., 20.]})
     calibration = SimpleNamespace(points=[{'channel': 0, 'energy_keV': 0.}],
                                   energy=lambda channels: channels, residuals_keV=[0.])
     result = dict(energy=energy, counts=counts, peaks=peaks, background0=fit.background,
@@ -92,6 +95,7 @@ def test_both_images_label_same_peaks_with_identity_colors(plot, filename, tmp_p
         ('Fe/Cu', to_rgba('black'), (6., 100.)),
         ('Ni', to_rgba('dimgray'), (6., 100.)),
         ('Ni/Cd', to_rgba('dimgray'), (8., 80.)),
+        ('Fe', to_rgba('black'), (9., 100.)),
     ]
     assert labels[1].get_position()[1] > labels[0].get_position()[1]
     assert (tmp_path/filename).is_file()

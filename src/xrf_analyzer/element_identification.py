@@ -91,12 +91,41 @@ def identify_elements(counts, energy, edges, background, lines, peaks, config, d
     comparisons = []
     disabled_auxiliary=set()
     auxiliary_pruning=[]
+    background_recovery = None
     for iteration in range(config.max_selection_iterations):
         fit_lines = [l for l in lines if l.symbol in selected]
         fit_auxiliary = [l for l in auxiliary_lines if l.symbol in selected and l.symbol not in disabled_auxiliary]
         logging.info('Centroid-pattern candidates: %s; shared shift initial %.5f keV', sorted(selected), initial_delta)
         fit = fit_spectrum(counts, energy, edges, background, fit_lines, config, delta_bound,
                            auxiliary_lines=fit_auxiliary, initial_delta=initial_delta, line_centers=line_centers, center_axis=config.find_peaks_axis)
+        if (iteration == 0 and fit.success and fit.background_scale is not None
+                and config.find_peaks is None and config.element_selection != 'manual'
+                and fit.deviance/max(len(counts)-fit.n_parameters, 1) > config.max_deviance_per_dof):
+            # A channel-wise background profile can absorb missing sample lines.
+            # Use the strongest observed centroids to propose a new alignment
+            # and recover candidates without relying on the profiled residual.
+            anchors = peaks.loc[~peaks.quality_flags.str.contains('broad_structure|roi_truncated')]
+            anchors = anchors.nlargest(12, 'approx_significance').sort_values('energy_keV')
+            if len(anchors) >= 2:
+                proposal = discover_elements(anchors, lines, auxiliary_lines, energy, counts, config)
+                expanded = (selected | proposal.selected) - {config.tube_target}
+                proposed_lines = [line for line in lines if line.symbol in expanded]
+                proposed_auxiliary = [line for line in auxiliary_lines if line.symbol in expanded]
+                shift = float(np.clip(proposal.delta, -delta_bound, delta_bound))
+                logging.info('Recheck measured-background candidates using strongest peaks: %s', sorted(expanded))
+                retry = fit_spectrum(counts, energy, edges, background, proposed_lines, config, delta_bound,
+                                     auxiliary_lines=proposed_auxiliary, initial_delta=shift,
+                                     line_centers=line_centers, center_axis=config.find_peaks_axis)
+                # Penalize added parameters so a larger search alone cannot win.
+                cost = (retry.n_parameters-fit.n_parameters)*np.log(len(counts))
+                accepted = bool(retry.success and 2*(fit.objective-retry.objective) > cost)
+                background_recovery = {'accepted': accepted, 'peak_ids': anchors.peak_id.tolist(),
+                                       'added_candidates': sorted(expanded-selected), 'initial_shift_keV': shift,
+                                       'original_joint_deviance': fit.deviance, 'retry_joint_deviance': retry.deviance}
+                if accepted:
+                    selected, fit, fit_lines, fit_auxiliary = expanded, retry, proposed_lines, proposed_auxiliary
+                    pattern = discover_elements(peaks, lines, fit_auxiliary, energy, counts, config,
+                                                fixed_delta=fit.delta, fixed_gain=fit.energy_gain)
         if config.prune_unanchored_auxiliary:
             for _ in range(3):
                 if not fit.success:break
@@ -163,6 +192,8 @@ def identify_elements(counts, energy, edges, background, lines, peaks, config, d
     pattern=discover_elements(peaks,lines,active_auxiliary,energy,counts,config,
                               fixed_delta=0. if manual_reference else fit.delta,
                               fixed_gain=0. if manual_reference else fit.energy_gain)
+    if background_recovery is not None:
+        pattern.alignment['measured_background_candidate_recovery'] = background_recovery
     cov, unc_status, unc_info = estimate_covariance(fit)
     unc_info['auxiliary_shell_pruning']=auxiliary_pruning
     rows, diag, overlap_pairs, branch_details, low_z_details = [], [], [], [], []

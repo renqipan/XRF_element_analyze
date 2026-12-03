@@ -72,6 +72,20 @@ def analyze(spectrum, calibration, sensitivity, output_dir=None, config=None, ba
         mask &= energy_all >= cutoff['energy_keV']
         label = 'Inferred' if cutoff['inferred'] else 'Recorded'
         warnings.append('%s acquisition lower cutoff %.5f keV: excluded channels are not treated as measured absence' % (label, cutoff['energy_keV']))
+    reference = None
+    background_cutoff = None
+    if config.background_spectrum is not None:
+        from .background_input import read_background_spectrum
+        reference = read_background_spectrum(config.background_spectrum, cal, config, spectrum)
+        recorded = reference.metadata.get('hardware_lower_cutoff')
+        if recorded is not None:
+            excluded = mask & (spec.channel < recorded['first_retained_channel'])
+            if np.any(excluded):
+                background_cutoff = dict(recorded, excluded_sample_channels=int(excluded.sum()),
+                                         energy_keV=float(cal.energy(recorded['first_retained_channel']-.5)))
+                mask &= ~excluded
+                warnings.append('Recorded background acquisition lower cutoff %.5f keV: restricted joint analysis to the shared acquisition domain'
+                                % background_cutoff['energy_keV'])
     if mask.sum() < max(config.background_degree+5, 8):
         raise ValueError('Fewer than required channels in requested energy range')
     channel, counts, energy = spec.channel[mask], spec.counts[mask], energy_all[mask]
@@ -82,19 +96,22 @@ def analyze(spectrum, calibration, sensitivity, output_dir=None, config=None, ba
     b0 = snip_background(counts, iterations)
     measured_counts=None
     background_info={'enabled':False,'path':None}
-    if config.background_spectrum is not None:
-        from .background_input import load_background
-        measured_counts,background_info=load_background(config.background_spectrum,channel,cal,spec,config,sample_path=spectrum)
+    if reference is not None:
+        from .background_input import align_background
+        measured_counts,background_info=align_background(reference,config.background_spectrum,channel,spec)
+        if background_cutoff is not None:
+            background_info['analysis_lower_cutoff'] = background_cutoff
         b0=np.maximum(b0-background_info['scale_initial']*snip_background(measured_counts,iterations),.1)
         warnings.extend(background_info['warnings'])
         warnings.append('Measured background enabled with fitted global scale; acquisition/shape matching is not verified')
-    if cutoff is not None:
+    edge_cutoff = background_cutoff if background_cutoff is not None else cutoff
+    if edge_cutoff is not None:
         # SNIP has no samples below an acquisition boundary: extrapolate a low
         # interior background level instead of anchoring it to a truncated peak.
         k = min(iterations, len(b0)//4)
         edge_level = float(np.percentile(b0[k:3*k], 25))
         b0[:k] = np.minimum(b0[:k], edge_level)
-        cutoff['background_edge_initialization'] = 'lower_quartile_of_adjacent_SNIP_background'
+        edge_cutoff['background_edge_initialization'] = 'lower_quartile_of_adjacent_SNIP_background'
     manual_response=None
     config._background_counts=measured_counts
     config._background_scale_initial=background_info.get('scale_initial',1.)

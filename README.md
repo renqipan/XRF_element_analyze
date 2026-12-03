@@ -258,7 +258,7 @@ PY
 
 `--background-spectrum`、`--background_spectrum`、兼容拼写`--backgroud_spectrum`、`--backgroud-spectrum`及`--background`均为同一参数。JSON使用路径字符串或`null`。
 
-模型联合拟合样品/参考的原始Poisson计数、非负全局scale及逐道背景均值，保留参考计数噪声，不把扣背景差谱当Poisson数据。要求精确通道/标定匹配并覆盖分析域，不隐式插值。单一scale无法修复几何、遮挡和谱形变化；scale误差不可估时相关比值暂不可估计。
+模型联合拟合样品/参考的原始Poisson计数、非负全局scale及逐道背景均值，保留参考计数噪声，不把扣背景差谱当Poisson数据。要求精确通道/标定匹配，不隐式插值。有已验证的背景谱硬件低能阈值时，联合拟合只使用双方都覆盖的有效通道。自动寻峰模式下，若联合拟合严重失配，会基于最强的观测峰重新检索候选，并用联合拟合结果评估新增候选。单一scale无法修复几何、遮挡和谱形变化；scale误差不可估时相关比值暂不可估计。
 
 **`data/backgroud_spectrum.mca`经用户确认为纯Pb样品XRF参考谱，不是通用空白背景。** 它与`XRF_SDD/Pb_50keV_20uA_back3mm.mca`字节相同，程序拒绝样品以自身或相同副本充当独立背景。含Pb基底的测量另需基底贡献和样品衰减模型。详见[data/README.md](data/README.md)。
 

@@ -17,6 +17,7 @@ def _peak_element_labels(result):
     }
     pairs = identification.pairings.loc[identification.pairings.Group_Affinity > 0]
     symbols_by_peak = pairs.groupby('peak_id').Element.agg(set).to_dict()
+    principal_by_peak = pairs.loc[pairs.Branch.isin(PRIMARY)].groupby('peak_id').Element.agg(set).to_dict()
     component_indices = {symbol: index for index, symbol in enumerate(fit.symbols)}
     energy, counts = result['energy'], result['counts']
     config = result['requested_config']
@@ -38,6 +39,11 @@ def _peak_element_labels(result):
         for status, symbols in symbols_by_status.items():
             contributions = {symbol: fit.components[pos, component_indices[symbol]]
                              for symbol in paired & symbols & component_indices.keys()}
+            if status == 'tentative':
+                # A weak secondary fit tail should not label a strong peak from another element.
+                principal = principal_by_peak.get(peak.peak_id, ())
+                contributions = {symbol: value for symbol, value in contributions.items()
+                                 if symbol in principal or value >= .1*peak_height}
             strongest = max(contributions.values(), default=0.)
             if strongest <= 0:
                 continue

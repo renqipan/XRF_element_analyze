@@ -66,6 +66,32 @@ def test_background_environment_element_is_not_sample_composition(synthetic,tmp_
     assert result['density'].set_index('Element').loc['Fe','q_Area']==pytest.approx(500,rel=.15)
 
 
+def test_background_profile_can_recover_a_missed_strong_candidate(synthetic, tmp_path, monkeypatch):
+    from xrf_analyzer import element_identification
+
+    spectrum, cal, sensitivity, cfg, _, _ = synthetic({'Fe': 1200., 'Pb': 18000.})
+    cfg.elements = ('Fe', 'Pb')
+    cfg.fit_response = False
+    cfg.complete_atomic_lines = False
+    cfg.max_selection_iterations = 1
+    reference = tmp_path/'background.csv'
+    pd.DataFrame({'channel': np.arange(1001), 'counts': 8}).to_csv(reference, index=False)
+    discover = element_identification.discover_elements
+
+    def miss_first_proposal(*args, **kwargs):
+        pattern = discover(*args, **kwargs)
+        monkeypatch.setattr(element_identification, 'discover_elements', discover)
+        pattern.selected = {'Fe'}
+        return pattern
+
+    monkeypatch.setattr(element_identification, 'discover_elements', miss_first_proposal)
+    result = analyze(spectrum, cal, sensitivity, config=cfg, background_spectrum=reference)
+    recovery = result['summary']['centroid_alignment']['measured_background_candidate_recovery']
+    assert recovery['accepted'] and recovery['added_candidates'] == ['Pb']
+    assert recovery['retry_joint_deviance'] < recovery['original_joint_deviance']
+    assert result['identification'].candidates.set_index('Element').loc['Pb', 'Status'] == 'supported'
+
+
 def test_api_explicit_none_overrides_configured_background(synthetic):
     s,c,t,cfg,_,_=synthetic({'Fe':500.})
     cfg.background_spectrum='nonexistent_background.mca'

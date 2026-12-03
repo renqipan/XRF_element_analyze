@@ -92,6 +92,23 @@ def test_background_cannot_supply_unmeasured_threshold_channels(tmp_path):
     assert np.array_equal(counts, np.ones(19))
 
 
+def test_joint_analysis_uses_the_backgrounds_recorded_lower_boundary(tmp_path):
+    background, _ = _mca(tmp_path)
+    sample = tmp_path/'sample.csv'
+    sample.write_text('channel,counts\n' + ''.join(f'{channel},3\n' for channel in range(256)))
+    cfg = AnalysisConfig(energy_range=(1.05, 20.), elements=('Fe',), fit_response=False,
+                         infer_low_energy_cutoff=False, complete_atomic_lines=False)
+    result = analyze(sample, tmp_path/'calibration.csv', ROOT/'data/xrf_relative_sensitivity.csv',
+                     config=cfg, background_spectrum=background)
+    cutoff = result['summary']['measured_background']['analysis_lower_cutoff']
+    assert result['summary']['fit_status'] == 'success'
+    assert result['channel'][0] == cutoff['first_retained_channel'] == 41
+    assert result['edges'][0] == pytest.approx(4.05)
+    assert cutoff['excluded_sample_channels'] == 30
+    assert np.all(result['identification'].fit.background_observed_counts == 1)
+    assert load_spectrum(sample).counts[40] == 3
+
+
 def test_pure_pb_real_spectrum_uses_recorded_cutoff_even_when_inference_is_disabled():
     result = analyze(ROOT/'data/backgroud_spectrum.mca', ROOT/'data/calibration.csv',
                      ROOT/'data/xrf_relative_sensitivity.csv',
