@@ -5,6 +5,8 @@ It is an apparent thin-sample estimate, not an absolute mass or a validation of
 unknown excitation/absorption corrections. Local count covariance is propagated
 with per-channel influence functions, including overlapping measurement windows.
 """
+from copy import copy
+
 import numpy as np
 import pandas as pd
 from types import SimpleNamespace
@@ -340,6 +342,25 @@ def _profile(target, groups, counts, energy, edges, config, radius, background_s
     return audit
 
 
+def _primary_attempts(options, groups, counts, energy, edges, config):
+    original = []
+    for group in options:
+        narrow, wide = (_profile(group, groups, counts, energy, edges, config, radius) for radius in (4., 6.))
+        original.append((group, narrow, wide))
+        yield group, config, narrow, wide, None
+
+    fixed = copy(config)
+    fixed.fit_response = False
+    for group, narrow, original_wide in original:
+        if config.fit_response and config.find_peaks is None:
+            narrow, wide = (_profile(group, groups, counts, energy, edges, fixed, radius) for radius in (4., 6.))
+        else:
+            wide = original_wide.copy()
+        if not narrow['Success'] and wide['Success']:
+            narrow = _profile(group, groups, counts, energy, edges, fixed, 8.)
+        yield group, fixed, narrow, wide, original_wide
+
+
 def fit_local_quantification(identification, counts, energy, edges, config):
     """Return primary-line A/S estimates and covariance for reportable supported identities.
 
@@ -377,33 +398,46 @@ def fit_local_quantification(identification, counts, energy, edges, config):
         # realized q, so selection cannot cherry-pick an upward noisy branch.
         options.sort(key=lambda g: g['S'], reverse=True)
         successful = None
-        for group in options:
-            narrow = _profile(group, groups, counts, energy, edges, config, 4.)
-            wide = _profile(group, groups, counts, energy, edges, config, 6.)
+        for group, profile_config, narrow, wide, original_wide in _primary_attempts(
+                options, groups, counts, energy, edges, config):
+            retry = original_wide is not None
             item = {'Element': candidate.Element, 'Branches': group['Branches'],
                     'Primary_Group_Policy': group.get('Primary_Group_Policy', 'unresolved_primary_group'),
-                    'Sensitivity_Sum': group['S'], 'Narrow': {k:v for k,v in narrow.items() if not k.startswith('_')},
+                    'Area_Policy': 'fixed_response_wide_window_retry' if retry else 'standard_dual_window',
+                    'Sensitivity_Sum': group['S'],
+                    ('Comparison' if retry else 'Narrow'): {k:v for k,v in narrow.items() if not k.startswith('_')},
                     'Wide': {k:v for k,v in wide.items() if not k.startswith('_')}}
             audit.append(item)
             if not narrow['Success'] or not wide['Success']:
-                row['Failure_Reason'] = narrow.get('Failure', wide.get('Failure', 'local_fit_failed'))
+                row['Failure_Reason'] = wide.get('Failure', narrow.get('Failure', 'local_fit_failed'))
+                item['Accepted'] = False
                 continue
             fraction = min(narrow['Area_Fraction_in_Window'], wide['Area_Fraction_in_Window'])
             difference = abs(narrow['q_Area']-wide['q_Area'])
             relative_difference = difference/max(wide['q_Area'], 1e-20)
-            detectable = min(narrow['DeltaDeviance'], wide['DeltaDeviance']) >= 9.
-            if fraction < .85 or not detectable or relative_difference > .5 or wide['q_Area'] <= 0:
+            # Identity has already been supported. On retry, use the comparison
+            # window for sensitivity to the continuum rather than a second veto.
+            detectable = (wide['DeltaDeviance'] >= config.tentative_delta_deviance if retry
+                          else min(narrow['DeltaDeviance'], wide['DeltaDeviance']) >= 9.)
+            identifiable = all(np.isfinite(wide[key]) and wide[key] > 0. for key in ('q_Area', 'q_Fisher_Std'))
+            if fraction < .85 or not identifiable or not detectable or (not retry and relative_difference > .5):
                 row['Failure_Reason'] = ('primary_area_truncated' if fraction < .85 else
+                    'primary_area_not_identifiable' if not identifiable else
                     'primary_area_not_detectable' if not detectable else 'background_window_unstable')
                 item['Accepted'] = False
                 continue
             phi = max(1., narrow['Deviance_per_dof'], wide['Deviance_per_dof'])
+            systematic_q = difference
+            if retry and original_wide['Success'] and original_wide['Area_Fraction_in_Window'] >= .85:
+                response_difference = abs(original_wide['q_Area']-wide['q_Area'])
+                systematic_q = max(difference, response_difference)
+                item['Fixed_Response_Area_Difference_q'] = response_difference
             scale_sensitivity=0.
             if has_measured and alpha_std is not None and alpha_std>0:
                 step=max(alpha_std,1e-4*max(alpha,1.))
                 low_scale=max(0.,alpha-step);high_scale=alpha+step
-                low_fit=_profile(group,groups,counts,energy,edges,config,6.,background_scale=low_scale)
-                high_fit=_profile(group,groups,counts,energy,edges,config,6.,background_scale=high_scale)
+                low_fit=_profile(group,groups,counts,energy,edges,profile_config,6.,background_scale=low_scale)
+                high_fit=_profile(group,groups,counts,energy,edges,profile_config,6.,background_scale=high_scale)
                 item['Scale_Sensitivity']={'Method':'refit_local_parameters_at_global_scale_plus_minus_sigma',
                     'Low_Scale':low_scale,'High_Scale':high_scale,'Low_Fit_Success':low_fit['Success'],
                     'High_Fit_Success':high_fit['Success']}
@@ -418,9 +452,12 @@ def fit_local_quantification(identification, counts, energy, edges, config):
             row.update(q_Area=wide['q_Area'], Quantification_Status='local_area_estimate', Failure_Reason='',
                        Selected_Branches=group['Branches'], Area_Counts=wide['Area_Counts'],
                        Sensitivity_Sum=group['S'], Background_Window_Relative_Difference=relative_difference,
-                       Window_Systematic_q=difference, Local_Overdispersion=phi,
+                       Window_Systematic_q=difference, Area_Systematic_q=systematic_q, Local_Overdispersion=phi,
                        Local_Response_At_Boundary=wide['Response_At_Boundary'],
                        Method='local_primary_area_over_common_scale_sensitivity')
+            if retry:
+                row['Area_Policy'] = item['Area_Policy']
+                row['Notes'] += '; wide-window estimate with fixed calibrated response; area stability included in uncertainty'
             if has_measured:
                 row.update(Measured_Background_Scale=alpha,Measured_Background_Scale_Std=alpha_std,
                            dq_dBackground_Scale=scale_sensitivity,
@@ -436,7 +473,7 @@ def fit_local_quantification(identification, counts, energy, edges, config):
                 row['Notes']+='; area and q_Std are conditional on unresolved measured-background scale; no quantitative ratio'
                 item.update(Conditional_Area_Estimate=True, Failure=reason)
             item['Accepted'] = not unresolved_scale
-            successful = (wide, phi, difference)
+            successful = (wide, phi, systematic_q)
             break
         records.append(row)
         chosen.append(successful)
@@ -461,7 +498,7 @@ def fit_local_quantification(identification, counts, energy, edges, config):
         mean_n[fit['_indices']] += 1
     mean = mean_sum/np.maximum(mean_n, 1.)
     latent_mean=latent_sum/np.maximum(mean_n,1.)
-    covariance_method='shared_channel_influence_Poisson_covariance; local_overdispersion_plus_window_difference'
+    covariance_method='shared_channel_influence_Poisson_covariance; local_overdispersion_plus_window_and_response_sensitivity'
     if unresolved_scale:
         covariance_method+='; conditional_on_unresolved_background_scale'
     global_y=getattr(identification.fit,'background_scale_influence_sample',None)

@@ -101,6 +101,8 @@ def _area_density(identification, local, reference_element):
             flags += '; local_response_at_boundary; approximate_uncertainty'
         if value('Background_Window_Relative_Difference',0.)>.2:
             flags += '; background_window_sensitive'
+        if value('Area_Policy') == 'fixed_response_wide_window_retry':
+            flags += '; fixed_response_wide_window_retry; approximate_uncertainty'
         rows.append([candidate.Z, candidate.Element, candidate.Status, candidate.q_Fit,
                      ratio, fraction, uncertainty, low, high, reference_element if valid_reference else None,
                      True, flags, value('q_Std'), None, status, value('q_Area'), value('Area_Counts'),

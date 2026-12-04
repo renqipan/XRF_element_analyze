@@ -5,7 +5,9 @@ import pandas as pd
 import pytest
 from xrf_analyzer.atomic_lines import LineCandidate
 from xrf_analyzer.config import AnalysisConfig
+from xrf_analyzer import local_quantification
 from xrf_analyzer.local_quantification import fit_local_quantification
+from xrf_analyzer.quantification import compute_relative_areal_density
 from xrf_analyzer.response import gaussian_response, sigma_kev
 
 
@@ -80,6 +82,38 @@ def test_shared_channels_retain_covariance_between_overlapping_primary_windows()
     assert covariance[0, 1] < 0  # Deblending gives anti-correlated amplitudes.
     assert np.all(np.linalg.eigvalsh(covariance) > 0)
     assert result['covariance'][0, 1] != 0
+
+
+@pytest.mark.parametrize('wide_delta,reported', [(8., True), (5., False)])
+def test_fixed_response_retry_quantifies_supported_peak_using_wide_window(monkeypatch, wide_delta, reported):
+    lines = [LineCandidate(26, 'Fe', 'Kalpha1', 6.4039, 8.), LineCandidate(30, 'Zn', 'Kalpha1', 8.6389, 7.)]
+    case = _case(lines, {'Fe': 500., 'Zn': 250.}, config=AnalysisConfig(fit_response=True))
+    identification = case[0]
+    identification.candidates['q_Fit'] = identification.fit.q
+    identification.candidates['Quantification_Status'] = 'supported'
+    profile = local_quantification._profile
+
+    def weak_zinc_window(target, groups, counts, energy, edges, cfg, radius, **kwargs):
+        result = profile(target, groups, counts, energy, edges, cfg, radius, **kwargs)
+        if result['Success'] and target['Element'] == 'Zn':
+            result['DeltaDeviance'] = 4. if radius == 4. else wide_delta
+            if cfg.fit_response and radius == 6.:
+                result['q_Area'] *= .8  # Compare the selected area against a response-sensitive fit.
+        return result
+
+    monkeypatch.setattr(local_quantification, '_profile', weak_zinc_window)
+    local = _fit(case)
+    density, _ = compute_relative_areal_density(identification, 'Fe', local)
+    zinc = density.set_index('Element').loc['Zn']
+    assert bool(pd.notna(zinc.Relative_to_Reference)) == reported
+    if reported:
+        assert zinc.Relative_to_Reference == pytest.approx(.5, rel=.08)
+        assert zinc.Quantification_Status == 'supported'
+        assert 'fixed_response_wide_window_retry' in zinc.Quality_Flags
+        assert zinc.q_Std > zinc.q_Stat_Std
+        assert local['elements'].set_index('Element').loc['Zn', 'Area_Systematic_q'] > 25.
+    else:
+        assert zinc.Measurement_Failure_Reason == 'primary_area_not_detectable'
 
 
 def test_exact_unresolved_elemental_interference_is_not_falsely_quantified():
