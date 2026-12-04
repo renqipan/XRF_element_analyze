@@ -142,6 +142,54 @@ def test_high_energy_ba_doublet_reporting_and_peak_labels(tmp_path, monkeypatch,
     assert labels['spectrum_fit.png'] == labels['sample_elements.png'] == [('Ba', 'dimgray', pytest.approx(center, abs=.0375))]
 
 
+@pytest.mark.parametrize('blank_only', [False, True])
+def test_low_z_review_separates_a_possible_sample_peak_from_a_blank_peak(tmp_path, monkeypatch, blank_only):
+    root = Path(__file__).resolve().parents[1]
+    sensitivity = root/'data/xrf_relative_sensitivity.csv'
+    energy = np.arange(231)*.074
+    edges = np.r_[energy-.037, energy[-1]+.037]
+    cfg = AnalysisConfig(energy_range=(3., 15.), elements=('Ca',), fit_response=False,
+                         complete_atomic_lines=False, estimate_resolution_from_peaks=False, fwhm_ref_kev=.17)
+    alpha = sum(line.sensitivity_cm2_g*gaussian_response(edges, line.energy_keV, sigma_kev(line.energy_keV, cfg))
+                for line in load_sensitivity(sensitivity).lines if line.symbol == 'Ca' and line.branch.startswith('Kalpha'))
+    alpha /= alpha.sum()
+    blank = 1.1 + 1200.*gaussian_response(edges, 12., .1)
+    if blank_only:
+        blank += 12.*alpha
+    sample = 12. + 16.*blank + (0. if blank_only else 70.)*alpha
+    rng = np.random.default_rng(71 if blank_only else 94)
+    background = tmp_path/'blank.csv'
+    spectrum = tmp_path/'sample.csv'
+    calibration = tmp_path/'calibration.csv'
+    pd.DataFrame({'counts': rng.poisson(blank)}).to_csv(background, index=False)
+    pd.DataFrame({'counts': rng.poisson(sample)}).to_csv(spectrum, index=False)
+    calibration.write_text('channel,energy_keV\n0,0\n200,14.8\n')
+    labels = {}
+
+    def capture(figure, path, **kwargs):
+        labels[path.name] = [(text.get_text(), text.get_color(), text.xy[0])
+                             for text in figure.axes[0].texts if hasattr(text, 'xy')]
+
+    monkeypatch.setattr(Figure, 'savefig', capture)
+    output = tmp_path/'report'
+    result = analyze(spectrum, calibration, sensitivity, output, cfg, background_spectrum=background)
+    review, = result['summary']['low_z_measured_background_kalpha_reviews']
+    assert review['DeltaDeviance'] >= cfg.low_z_kalpha_min_delta
+    assert result['density'].empty
+    assert review['Tentative_Match'] != blank_only
+    if blank_only:
+        assert 'Ca' not in result['summary']['elements_need_confirmation']
+        assert not labels['spectrum_fit.png'] and not labels['sample_elements.png']
+        return
+
+    assert review['Sample_Blank_DeltaDeviance'] < cfg.possible_min_delta_deviance
+    assert result['summary']['elements_need_confirmation'] == ['Ca']
+    row = pd.read_csv(output/'peak_assignments.csv').set_index('peak_id').loc[review['Peak_ID']]
+    assert (row.Elements, row.Status) == ('Ca', 'tentative')
+    center = pytest.approx(review['Observed_Centroid_keV'], abs=.037)
+    assert labels['spectrum_fit.png'] == labels['sample_elements.png'] == [('Ca', 'dimgray', center)]
+
+
 def test_real_reporting_tightening_preserves_every_fitted_parameter_and_density():
     root = Path(__file__).resolve().parents[1]
     spectrum = root/'XRF_SDD/pos1_40keV_80uA.mca'

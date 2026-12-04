@@ -291,6 +291,8 @@ PY
 
 自动识别在 31–40 keV 使用局部背景调整寻峰门槛，默认将峰显著性门槛从 3.5 降到 3.0，并保留用户设置的更低门槛。对 Ba 等元素在该区间重叠的 Kα 双线，程序会在两个局部窗口分别核查。通过核查的待定元素在两张图的同一观测峰处用灰色标注，证据可在 `fit_summary.json` 的 `high_energy_kalpha_evidence` 和 `peak_assignments.csv` 中查看。身份确认和相对面密度计算仍按原有标准执行。
 
+使用独立空白谱时，程序也会复核 Ca 等轻元素的 Kα 候选峰。复核使用其他峰约束的能量校正和固定峰宽，分别检验两个窗口的峰形和样品相对于空白的证据。峰形明确、样品与空白的区分证据较弱时，通过双窗口筛选的归属按 `tentative` 用灰色标注。两类证据分别记录在 `fit_summary.json` 的 `low_z_measured_background_kalpha_reviews` 中，Ca 的结果也写入 `calcium_analysis.json`。
+
 Ca诊断另有`calcium_analysis.json`及适用时的`calcium_region.png`。其它辅助文件以当前运行输出为准。
 
 ### 批量输出

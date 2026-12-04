@@ -1,8 +1,10 @@
 """K-alpha-dominant identification without treating weak K-beta as a veto."""
+from copy import copy
+
 import numpy as np
 from scipy.optimize import minimize
 from scipy.special import xlogy
-from .response import gaussian_response, sigma_kev, line_model_center
+from .response import FWHM_FACTOR, gaussian_response, sigma_kev, line_model_center
 
 
 def _refined_alpha_profile(symbol, alpha, lines, counts, energy, edges, fit, config, radius):
@@ -73,21 +75,7 @@ def _alpha_profile(lines, counts, energy, edges, fit, index, config, radius):
     return {'delta':max(0.,2*(null.fun-full.fun)),'area':float(full.x[0]*scale),'S':total_s}
 
 
-def assess_low_z_kalpha(symbol, lines, peaks, pairs, ranking, counts, energy, edges,
-                         fit, config, branch_details, *, profile_response=True):
-    own=[l for l in lines if l.symbol==symbol]
-    if not own or own[0].Z>config.low_z_max_z or not config.low_z_kalpha:
-        return {'Element':symbol,'Applicable':False,'Eligible':False}
-    alpha=[l for l in own if l.branch in ('Kalpha1','Kalpha2')]
-    result={'Element':symbol,'Z':own[0].Z,'Applicable':bool(alpha),'Eligible':False,
-            'Method':'low_Z_Kalpha_dominant; weak_Kbeta_not_required','Reasons':[]}
-    if not alpha or symbol not in fit.symbols:return result
-    index=fit.symbols.index(symbol)
-    matched=pairs.loc[(pairs.Element==symbol)&pairs.Branch.isin(['Kalpha1','Kalpha2'])&(pairs.Group_Affinity>=.5)]
-    matched_ids=set(matched.peak_id.astype(int))
-    usable=peaks.loc[peaks.peak_id.isin(matched_ids) & ~peaks.quality_flags.str.contains('broad_structure')]
-    if usable.empty:
-        result['Reasons'].append('No precise observed Kalpha match');return result
+def _calibration_anchored(symbol, matched_ids, peaks, pairs, energy, fit, config):
     # Response must be fixed by an explicit calibration assumption or by other
     # observed strong branches; a single free-shift peak cannot confirm itself.
     anchor_points=[]
@@ -108,8 +96,94 @@ def assess_low_z_kalpha(symbol, lines, peaks, pairs, ranking, counts, energy, ed
             local_info=float(np.sqrt(np.sum(component[roi]**2/fit.model[roi])))
             if local_info>=config.candidate_threshold_sigma:
                 anchor_points.append(float(anchor.energy_keV))
-    anchored=not config.fit_response or (len(set(anchor_points))>=2 and
-              (not fit.gain_fitted or np.ptp(anchor_points)>=1.))
+    return not config.fit_response or (len(set(anchor_points))>=2 and
+           (not fit.gain_fitted or np.ptp(anchor_points)>=1.))
+
+
+def review_measured_background_kalpha(identification, peaks, counts, energy, edges, config):
+    """Review weak sample/blank separation at a fixed, independently aligned response."""
+    fit = identification.fit
+    if (not config.low_z_kalpha or config.find_peaks is not None or not fit.success
+            or fit.background_scale is None or fit.background_scale <= 0.):
+        return []
+    observed = peaks.loc[(peaks.approx_significance >= config.candidate_threshold_sigma)
+                         & ~peaks.quality_flags.str.contains('broad_structure|roi_truncated')]
+    if observed.empty:
+        return []
+    fixed = copy(config)
+    fixed.fit_response = False
+    sample_only = copy(fixed)
+    sample_only._background_counts = None
+    candidates = identification.candidates
+    eligible = candidates.loc[(candidates.Z <= config.low_z_max_z)
+                              & candidates.Status.isin(['not_supported', 'tentative'])
+                              & candidates.Element.isin(fit.symbols)]
+    contradicted = {row['Element'] for row in identification.low_z_evidence
+                    if row.get('Kbeta_Strongly_Contradicted')}
+    pairs = identification.pairings
+    lines = identification.fit_lines
+    reviews = []
+    for row in eligible.itertuples(index=False):
+        if row.Element == config.tube_target or row.Element in contradicted:
+            continue
+        symbol = row.Element
+        alpha = [line for line in lines if line.symbol == symbol and line.branch in ('Kalpha1', 'Kalpha2')]
+        if not alpha:
+            continue
+        weights = [line.sensitivity_cm2_g for line in alpha]
+        center = float(np.average([line_model_center(line, fit) for line in alpha], weights=weights))
+        sigma = float(sigma_kev(center, config))*fit.resolution_scale
+        nearby = observed.loc[abs(observed.energy_keV-center) <= .5*FWHM_FACTOR*sigma]
+        if nearby.empty or not _calibration_anchored(symbol, set(nearby.peak_id), peaks, pairs, energy, fit, config):
+            continue
+        peak = nearby.loc[abs(nearby.energy_keV-center).idxmin()]
+        # Keep at least nine channels available to the local profiler on
+        # coarse MCA grids, where a four-sigma window can contain only seven.
+        narrow = max(4., 4.5*float(np.median(np.diff(edges)))/sigma)
+        radii = (narrow, max(6., narrow+1.))
+        sample_profiles, joint_profiles = (
+            [_refined_alpha_profile(symbol, alpha, lines, counts, energy, edges, fit, settings, radius)
+             for radius in radii] for settings in (sample_only, fixed))
+        successful = all(profile is not None for profile in sample_profiles+joint_profiles)
+        if successful:
+            shape_delta = min(profile['delta'] for profile in sample_profiles)
+            blank_delta = min(profile['delta'] for profile in joint_profiles)
+            good_shape = all(profile['deviance_per_dof'] <= config.max_deviance_per_dof
+                             for profile in sample_profiles+joint_profiles)
+        else:
+            shape_delta = blank_delta = None
+            good_shape = False
+        # Require a strong resolved feature even under interference. The fixed
+        # sample/blank comparison uses a weaker one-sided screening threshold;
+        # a pass can only report a possible identity with uncertain origin.
+        reportable = (good_shape and shape_delta >= max(config.low_z_kalpha_min_delta, config.possible_min_delta_deviance)
+                      and blank_delta >= 2.71)
+        reviews.append({'Element': symbol, 'Peak_ID': int(peak.peak_id),
+                        'Observed_Centroid_keV': float(peak.energy_keV), 'Expected_Centroid_keV': center,
+                        'Branches': '+'.join(line.branch for line in alpha), 'DeltaDeviance': shape_delta,
+                        'Sample_Blank_DeltaDeviance': blank_delta, 'Sample_Profiles': sample_profiles,
+                        'Sample_Blank_Profiles': joint_profiles, 'Regional_Only': row.Status == 'not_supported',
+                        'Tentative_Match': bool(reportable), 'Evidence_Source': 'fixed_low_Z_Kalpha_shape_and_measured_blank',
+                        'Method': 'fixed_response_low_Z_Kalpha; sample_blank_origin_uncertain'})
+    return reviews
+
+
+def assess_low_z_kalpha(symbol, lines, peaks, pairs, ranking, counts, energy, edges,
+                         fit, config, branch_details, *, profile_response=True):
+    own=[l for l in lines if l.symbol==symbol]
+    if not own or own[0].Z>config.low_z_max_z or not config.low_z_kalpha:
+        return {'Element':symbol,'Applicable':False,'Eligible':False}
+    alpha=[l for l in own if l.branch in ('Kalpha1','Kalpha2')]
+    result={'Element':symbol,'Z':own[0].Z,'Applicable':bool(alpha),'Eligible':False,
+            'Method':'low_Z_Kalpha_dominant; weak_Kbeta_not_required','Reasons':[]}
+    if not alpha or symbol not in fit.symbols:return result
+    index=fit.symbols.index(symbol)
+    matched=pairs.loc[(pairs.Element==symbol)&pairs.Branch.isin(['Kalpha1','Kalpha2'])&(pairs.Group_Affinity>=.5)]
+    matched_ids=set(matched.peak_id.astype(int))
+    usable=peaks.loc[peaks.peak_id.isin(matched_ids) & ~peaks.quality_flags.str.contains('broad_structure')]
+    if usable.empty:
+        result['Reasons'].append('No precise observed Kalpha match');return result
+    anchored = _calibration_anchored(symbol, matched_ids, peaks, pairs, energy, fit, config)
     result['Calibration_Anchored']=bool(anchored)
     if not anchored:result['Reasons'].append('A lone Kalpha cannot identify its own free calibration')
     severe = (profile_response and getattr(fit, 'deviance', 0.)/max(len(counts)-getattr(fit, 'n_parameters', 0), 1)

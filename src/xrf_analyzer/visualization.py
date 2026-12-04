@@ -2,7 +2,7 @@ import numpy as np
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
-from .candidate_reporting import PRIMARY, high_energy_matches_by_peak
+from .candidate_reporting import PRIMARY, regional_matches_by_peak
 from .element_prior import supported_for_reporting
 from .response import line_model_center
 
@@ -15,9 +15,9 @@ def _peak_element_labels(result):
         'supported': set(candidates.loc[supported_for_reporting(candidates), 'Element']),
         'tentative': set(candidates.loc[(candidates.Status == 'tentative') & candidates.Reportable, 'Element']),
     }
-    regional_matches = result.get('summary', {}).get('high_energy_kalpha_evidence', [])
-    regional_by_peak = high_energy_matches_by_peak(regional_matches)
-    regional_only = {match['Element'] for match in regional_matches if match['Regional_Only']}
+    regional_by_peak = regional_matches_by_peak(result.get('summary', {}), symbols_by_status['tentative'])
+    regional_only = {match['Element'] for matches in regional_by_peak.values() for match in matches
+                     if match['Regional_Only']}
     pairs = identification.pairings.loc[identification.pairings.Group_Affinity > 0]
     symbols_by_peak = pairs.groupby('peak_id').Element.agg(set).to_dict()
     principal_by_peak = pairs.loc[pairs.Branch.isin(PRIMARY)].groupby('peak_id').Element.agg(set).to_dict()

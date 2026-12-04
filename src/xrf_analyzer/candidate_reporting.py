@@ -71,10 +71,13 @@ def review_high_energy_kalpha(identification, lines, peaks, counts, energy, edge
     return matches
 
 
-def high_energy_matches_by_peak(matches):
+def regional_matches_by_peak(summary, tentative_symbols):
     by_peak = {}
+    matches = summary.get('high_energy_kalpha_evidence', []) + [
+        match for match in summary.get('low_z_measured_background_kalpha_reviews', []) if match['Tentative_Match']]
     for match in matches:
-        by_peak.setdefault(match['Peak_ID'], []).append(match)
+        if match['Element'] in tentative_symbols:
+            by_peak.setdefault(match['Peak_ID'], []).append(match)
     return by_peak
 
 
@@ -99,8 +102,10 @@ def filter_possible_candidates(candidates, identification, peaks, config, region
         if row.Status not in PENDING or not row.Reportable:
             continue
         if row.Element in regional:
-            result.loc[index, 'Possible_Reporting_Evidence'] = regional[row.Element]['DeltaDeviance']
-            result.loc[index, 'Possible_Reporting_Evidence_Source'] = 'high_energy_Kalpha_doublet_both_local_windows'
+            match = regional[row.Element]
+            result.loc[index, 'Possible_Reporting_Evidence'] = match['DeltaDeviance']
+            result.loc[index, 'Possible_Reporting_Evidence_Source'] = match.get(
+                'Evidence_Source', 'high_energy_Kalpha_doublet_both_local_windows')
             result.loc[index, 'Principal_Peak_Observed_For_Possibility'] = True
             continue
         if floor == 0 or row.q_Fit is None or not np.isfinite(row.q_Fit):

@@ -20,6 +20,7 @@ from .manual_peaks import fit_requested_peaks
 from .element_prior import (LANTHANIDE_Z, NOBLE_GAS_REPORTING_Z, apply_reporting_policy, classification_table,
                             element_class, supported_for_reporting)
 from .candidate_reporting import PENDING, filter_possible_candidates, review_high_energy_kalpha
+from .low_z import review_measured_background_kalpha
 from .element_identification import identify_elements
 from .fit_model import fit_spectrum
 from .quantification import compute_relative_areal_density
@@ -187,12 +188,19 @@ def analyze(spectrum, calibration, sensitivity, output_dir=None, config=None, ba
                'Element_Class':element_class(symbol,config.element_prior),'Preferred_By_Prior':False}
         identification.candidates = pd.concat([identification.candidates, pd.DataFrame([row])], ignore_index=True)
     identification.candidates = identification.candidates.sort_values('Z').reset_index(drop=True)
-    regional_matches = review_high_energy_kalpha(identification, lines, peaks, counts, energy, edges, fit_config)
+    high_energy_matches = review_high_energy_kalpha(identification, lines, peaks, counts, energy, edges, fit_config)
+    low_z_reviews = review_measured_background_kalpha(identification, peaks, counts, energy, edges, fit_config)
+    low_z_matches = [match for match in low_z_reviews if match['Tentative_Match']]
+    regional_matches = high_energy_matches + low_z_matches
     regional_symbols = {match['Element'] for match in regional_matches}
     regional_rows = identification.candidates.Element.isin(regional_symbols)
     identification.candidates.loc[regional_rows, 'Status'] = 'tentative'
-    identification.candidates.loc[regional_rows, 'ConfidenceNotes'] += (
-        '; high-energy Kalpha doublet measured in both local windows; regional evidence only')
+    identification.candidates.loc[identification.candidates.Element.isin(
+        {match['Element'] for match in high_energy_matches}), 'ConfidenceNotes'] += (
+            '; high-energy Kalpha doublet measured in both local windows; regional evidence only')
+    identification.candidates.loc[identification.candidates.Element.isin(
+        {match['Element'] for match in low_z_matches}), 'ConfidenceNotes'] += (
+            '; fixed-response Kalpha fits both local windows; separation from measured blank is weak; tentative only')
     identification.candidates = apply_reporting_policy(identification.candidates, config.lanthanide_reporting,
                                                         config.noble_gas_reporting)
     identification.candidates = filter_possible_candidates(identification.candidates, identification, peaks, fit_config,
@@ -348,7 +356,8 @@ def analyze(spectrum, calibration, sensitivity, output_dir=None, config=None, ba
                    elements_need_confirmation=needs_confirmation,
                    excluded_from_density=identification.candidates.loc[~supported_for_reporting(identification.candidates),'Element'].tolist(),
                    local_branch_evidence=identification.branch_evidence,
-                   high_energy_kalpha_evidence=regional_matches,
+                   high_energy_kalpha_evidence=[match for match in high_energy_matches if match['Element'] in reportable],
+                   low_z_measured_background_kalpha_reviews=low_z_reviews,
                    low_z_kalpha_evidence=identification.low_z_evidence,
                    acquisition_cutoff=cutoff, response_initialization=response_initialization,
                    centroid_alignment=identification.alignment, atomic_completion=completion_audit,

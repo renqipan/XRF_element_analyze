@@ -5,7 +5,7 @@ import math
 import numpy as np
 import pandas as pd
 from scipy.special import ndtr, xlogy
-from .candidate_reporting import high_energy_matches_by_peak
+from .candidate_reporting import regional_matches_by_peak
 from .response import sigma_kev, FWHM_FACTOR, line_model_center
 
 LINE_COLUMNS = ['Z', 'Element', 'Branch', 'Reference_Energy_keV', 'Centroid_keV', 'FWHM_keV',
@@ -122,9 +122,8 @@ def export_analysis(result, output_dir):
     reportable_pairs = ident.pairings.loc[ident.pairings.Element.isin(reportable.Element)]
     active_symbols = set(reportable.loc[reportable.Status != 'not_supported', 'Element'])
     confirmed = set(reportable.loc[reportable.Status == 'supported', 'Element'])
-    regional_matches = result['summary'].get('high_energy_kalpha_evidence', [])
-    regional_by_peak = high_energy_matches_by_peak(regional_matches)
-    active_symbols -= {match['Element'] for match in regional_matches if match['Regional_Only']}
+    regional_by_peak = regional_matches_by_peak(result['summary'], set(reportable.loc[reportable.Status == 'tentative', 'Element']))
+    active_symbols -= {match['Element'] for matches in regional_by_peak.values() for match in matches if match['Regional_Only']}
     assignments = []
     for _, peak in result['peaks'].iterrows():
         peak_pairs = reportable_pairs.loc[reportable_pairs.peak_id == peak.peak_id]
@@ -171,7 +170,7 @@ def export_analysis(result, output_dir):
                                       ('ambiguous' if not pairs.empty and pairs.Element_Status.isin(['ambiguous', 'unidentifiable']).any() else 'tentative')),
                             'Alternative_Elements': ','.join(sorted(set(alternatives.Element))),
                             'Notes': ('Observed complex center; unresolved branches share one evidence region'
-                                      + ('; high-energy Kalpha doublet is tentative regional evidence' if regional else ''))})
+                                      + ('; local Kalpha evidence is tentative' if regional else ''))})
     pd.DataFrame(assignments, columns=['peak_id', 'Fitted_Centroid_keV', 'Centroid_Std_keV', 'Elements',
                  'Branches', 'Status', 'Alternative_Elements', 'Input_Center_keV', 'Primary_Element', 'Minor_Overlapping_Elements', 'Assignment_Model_Information_Score', 'Preferred_By_Context_Prior', 'Notes']).to_csv(out/'peak_assignments.csv', index=False)
     auxiliary = []
@@ -236,6 +235,8 @@ def export_analysis(result, output_dir):
     calcium=ident.candidates.loc[ident.candidates.Element=='Ca']
     write_json(out/'calcium_analysis.json',{'candidate':calcium.to_dict('records'),
                'branch_evidence':[row for row in ident.branch_evidence if row['Element']=='Ca'],
+               'measured_background_kalpha_reviews':[row for row in result['summary'].get('low_z_measured_background_kalpha_reviews', [])
+                                                    if row['Element']=='Ca'],
                'interpretation':'Identity and quantitative quality are separate; weak Kbeta evidence requires confirmation near thresholds',
                'manual_peaks':result['summary']['manual_peaks']})
     from .visualization import make_plots,make_calcium_plot,make_quantification_plots,make_elements_plot
