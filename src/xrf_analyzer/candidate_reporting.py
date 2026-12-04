@@ -98,6 +98,8 @@ def filter_possible_candidates(candidates, identification, peaks, config, region
         observed = observed*(1+fit.energy_gain)+fit.delta
     scores = usable.approx_significance.to_numpy()
     thresholds = peak_candidate_threshold(observed, config)
+    calcium_alpha = next((review for review in getattr(identification, 'low_z_evidence', ()) or ()
+                          if review['Element'] == 'Ca'), {})
     for index, row in result.iterrows():
         if row.Status not in PENDING or not row.Reportable:
             continue
@@ -125,6 +127,15 @@ def filter_possible_candidates(candidates, identification, peaks, config, region
             values = [item.get('Branch_DeltaDeviance'), item.get('Wide_Window_Branch_DeltaDeviance')]
             if all(v is not None and np.isfinite(v) for v in values):
                 evidence.append((min(values), 'principal_group_both_local_windows'))
+        # A Kalpha comparison anchored by other peaks can be strong enough
+        # for a tentative label before it reaches the supported threshold.
+        if (row.Element == 'Ca' and row.Status == 'tentative' and calcium_alpha.get('Calibration_Anchored')
+                and calcium_alpha.get('Kalpha_Response_Reliable') and not calcium_alpha.get('Local_Window_Shape_Mismatch')
+                and not calcium_alpha.get('Kbeta_Strongly_Contradicted')
+                and calcium_alpha.get('Kalpha_Share_vs_Strongest_Interferent', 0.) >= config.low_z_min_kalpha_share):
+            values = [calcium_alpha.get(key) for key in ('Kalpha_DeltaDeviance', 'Wide_Kalpha_DeltaDeviance')]
+            if all(v is not None and np.isfinite(v) for v in values):
+                evidence.append((min(values), 'calcium_Kalpha_both_anchored_local_windows'))
         for review in identification.uncertainty_info.get('low_z_counterfactual_reviews', []):
             if review['Element'] != row.Element or not review.get('Recovered_Possible_Interpretation'):
                 continue

@@ -201,6 +201,11 @@ def analyze(spectrum, calibration, sensitivity, output_dir=None, config=None, ba
     identification.candidates.loc[identification.candidates.Element.isin(
         {match['Element'] for match in low_z_matches}), 'ConfidenceNotes'] += (
             '; fixed-response Kalpha fits both local windows; separation from measured blank is weak; tentative only')
+    for match in low_z_matches:
+        alternative = match.get('Unconfirmed_Interferent_Review')
+        if alternative and alternative['Tentative_Match']:
+            identification.candidates.loc[identification.candidates.Element.eq(match['Element']), 'ConfidenceNotes'] += (
+                '; local Kalpha interpretation is conditional on excluding unconfirmed '+alternative['Excluded_Interferent'])
     identification.candidates = apply_reporting_policy(identification.candidates, config.lanthanide_reporting,
                                                         config.noble_gas_reporting)
     identification.candidates = filter_possible_candidates(identification.candidates, identification, peaks, fit_config,

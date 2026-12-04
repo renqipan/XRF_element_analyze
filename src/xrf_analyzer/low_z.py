@@ -1,5 +1,6 @@
 """K-alpha-dominant identification without treating weak K-beta as a veto."""
 from copy import copy
+from functools import partial
 
 import numpy as np
 from scipy.optimize import minimize
@@ -7,7 +8,8 @@ from scipy.special import xlogy
 from .response import FWHM_FACTOR, gaussian_response, sigma_kev, line_model_center
 
 
-def _refined_alpha_profile(symbol, alpha, lines, counts, energy, edges, fit, config, radius):
+def _refined_alpha_profile(symbol, alpha, lines, counts, energy, edges, fit, config, radius,
+                           *, excluded_interferent=None):
     """Profile interference and local response under both identity hypotheses."""
     from types import SimpleNamespace
     import pandas as pd
@@ -27,8 +29,8 @@ def _refined_alpha_profile(symbol, alpha, lines, counts, energy, edges, fit, con
               'expected': fit.q[fit.symbols.index(symbol)]*strength,
               'confirmed': True, 'auxiliary': False, 'Branches': '+'.join(l.branch for l in alpha)}
     branches = {l.branch for l in alpha}
-    neighbours = [g for g in groups if not (g['Element'] == symbol and
-                  any(l.branch in branches for l in g['lines']))]
+    neighbours = [g for g in groups if g['Element'] != excluded_interferent and not (
+                  g['Element'] == symbol and any(l.branch in branches for l in g['lines']))]
     neighbours = [dict(g, confirmed=True) if g['Element'] == symbol and not g['auxiliary'] else g
                   for g in neighbours]
     result = _profile(target, [target]+neighbours, counts, energy, edges, config, radius,
@@ -100,6 +102,33 @@ def _calibration_anchored(symbol, matched_ids, peaks, pairs, energy, fit, config
            (not fit.gain_fitted or np.ptp(anchor_points)>=1.))
 
 
+def _calcium_overlap_review(identification, row, center, sigma, energy, config, profiles):
+    """Test Ca's conditional interpretation against its strongest unresolved rival."""
+    fit = identification.fit
+    core = abs(energy-center) <= 2.*sigma
+    rivals = set(row.OverlapElements.split(','))
+    contributions = {symbol: float(fit.components[core, index].sum())
+                     for index, symbol in enumerate(fit.symbols) if symbol in rivals and symbol != 'Ca'}
+    if not contributions or max(contributions.values()) <= 0.:
+        return None
+    rival = max(contributions, key=contributions.get)
+    candidate = identification.candidates.set_index('Element').loc[rival]
+    if (candidate.Status != 'not_supported' or candidate.NumIndependentEvidenceRegions != 0
+            or rival in getattr(config, '_branch_confirmed_symbols', set())):
+        return None
+
+    sample, joint = profiles(excluded_interferent=rival)
+    if any(profile is None for profile in sample+joint):
+        return None
+    shape_delta = min(profile['delta'] for profile in sample)
+    blank_delta = min(profile['delta'] for profile in joint)
+    passed = (shape_delta >= max(config.low_z_kalpha_min_delta, config.possible_min_delta_deviance)
+              and blank_delta >= 2.71 and all(profile['deviance_per_dof'] <= config.max_deviance_per_dof
+                                             for profile in sample+joint))
+    return {'Excluded_Interferent': rival, 'Sample_Profiles': sample, 'Sample_Blank_Profiles': joint,
+            'DeltaDeviance': shape_delta, 'Sample_Blank_DeltaDeviance': blank_delta, 'Tentative_Match': bool(passed)}
+
+
 def review_measured_background_kalpha(identification, peaks, counts, energy, edges, config):
     """Review weak sample/blank separation at a fixed, independently aligned response."""
     fit = identification.fit
@@ -120,6 +149,7 @@ def review_measured_background_kalpha(identification, peaks, counts, energy, edg
                               & candidates.Element.isin(fit.symbols)]
     contradicted = {row['Element'] for row in identification.low_z_evidence
                     if row.get('Kbeta_Strongly_Contradicted')}
+    calcium_alpha = next((row for row in identification.low_z_evidence if row['Element'] == 'Ca'), {})
     pairs = identification.pairings
     lines = identification.fit_lines
     reviews = []
@@ -141,9 +171,13 @@ def review_measured_background_kalpha(identification, peaks, counts, energy, edg
         # coarse MCA grids, where a four-sigma window can contain only seven.
         narrow = max(4., 4.5*float(np.median(np.diff(edges)))/sigma)
         radii = (narrow, max(6., narrow+1.))
-        sample_profiles, joint_profiles = (
-            [_refined_alpha_profile(symbol, alpha, lines, counts, energy, edges, fit, settings, radius)
-             for radius in radii] for settings in (sample_only, fixed))
+        profile = partial(_refined_alpha_profile, symbol, alpha, lines, counts, energy, edges, fit)
+
+        def profiles(*, excluded_interferent=None):
+            return tuple([profile(settings, radius, excluded_interferent=excluded_interferent) for radius in radii]
+                         for settings in (sample_only, fixed))
+
+        sample_profiles, joint_profiles = profiles()
         successful = all(profile is not None for profile in sample_profiles+joint_profiles)
         if successful:
             shape_delta = min(profile['delta'] for profile in sample_profiles)
@@ -158,12 +192,23 @@ def review_measured_background_kalpha(identification, peaks, counts, energy, edg
         # a pass can only report a possible identity with uncertain origin.
         reportable = (good_shape and shape_delta >= max(config.low_z_kalpha_min_delta, config.possible_min_delta_deviance)
                       and blank_delta >= 2.71)
+        alternative = None
+        source = 'fixed_low_Z_Kalpha_shape_and_measured_blank'
+        if (symbol == 'Ca' and row.Status == 'tentative' and good_shape
+                and shape_delta >= config.possible_min_delta_deviance and blank_delta < 2.71
+                and calcium_alpha.get('Kalpha_Share_vs_Strongest_Interferent', 1.) < config.low_z_min_kalpha_share):
+            alternative = _calcium_overlap_review(identification, row, center, sigma, energy, config, profiles)
+            if alternative and alternative['Tentative_Match']:
+                reportable = True
+                source = 'calcium_Kalpha_conditional_on_unconfirmed_interference'
         reviews.append({'Element': symbol, 'Peak_ID': int(peak.peak_id),
                         'Observed_Centroid_keV': float(peak.energy_keV), 'Expected_Centroid_keV': center,
                         'Branches': '+'.join(line.branch for line in alpha), 'DeltaDeviance': shape_delta,
                         'Sample_Blank_DeltaDeviance': blank_delta, 'Sample_Profiles': sample_profiles,
-                        'Sample_Blank_Profiles': joint_profiles, 'Regional_Only': row.Status == 'not_supported',
-                        'Tentative_Match': bool(reportable), 'Evidence_Source': 'fixed_low_Z_Kalpha_shape_and_measured_blank',
+                        'Sample_Blank_Profiles': joint_profiles,
+                        'Regional_Only': row.Status == 'not_supported' or bool(alternative and alternative['Tentative_Match']),
+                        'Tentative_Match': bool(reportable), 'Evidence_Source': source,
+                        'Unconfirmed_Interferent_Review': alternative,
                         'Method': 'fixed_response_low_Z_Kalpha; sample_blank_origin_uncertain'})
     return reviews
 
@@ -219,6 +264,7 @@ def assess_low_z_kalpha(symbol, lines, peaks, pairs, ranking, counts, energy, ed
         p['deviance_per_dof'] > config.max_deviance_per_dof for p in (narrow, wide)))
     shape_reliable = not severe or (area_consistent and
         all(not p['response_at_boundary'] for p in (narrow, wide)))
+    result['Kalpha_Response_Reliable'] = bool(shape_reliable)
     if not shape_reliable:
         result['Reasons'].append('Local Kalpha areas are unstable or response reaches bounds')
     # Do not use single-region support if another fitted element contributes a

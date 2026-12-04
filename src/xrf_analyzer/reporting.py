@@ -235,6 +235,8 @@ def export_analysis(result, output_dir):
     calcium=ident.candidates.loc[ident.candidates.Element=='Ca']
     write_json(out/'calcium_analysis.json',{'candidate':calcium.to_dict('records'),
                'branch_evidence':[row for row in ident.branch_evidence if row['Element']=='Ca'],
+               'low_z_kalpha_evidence':[row for row in result['summary'].get('low_z_kalpha_evidence', [])
+                                        if row['Element']=='Ca'],
                'measured_background_kalpha_reviews':[row for row in result['summary'].get('low_z_measured_background_kalpha_reviews', [])
                                                     if row['Element']=='Ca'],
                'interpretation':'Identity and quantitative quality are separate; weak Kbeta evidence requires confirmation near thresholds',

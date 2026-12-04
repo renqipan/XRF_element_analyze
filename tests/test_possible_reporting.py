@@ -12,6 +12,7 @@ import pytest
 from xrf_analyzer.atomic_lines import LineCandidate, load_sensitivity
 from xrf_analyzer.candidate_reporting import filter_possible_candidates
 from xrf_analyzer.config import AnalysisConfig
+from xrf_analyzer.low_z import _calcium_overlap_review
 from xrf_analyzer.peak_detection import detect_peaks
 from xrf_analyzer.pipeline import analyze
 from xrf_analyzer.response import gaussian_response, sigma_kev
@@ -47,6 +48,53 @@ def test_suppressed_global_area_can_still_have_robust_local_primary_evidence():
     assert out.loc[0, 'Reportable']
     assert out.loc[0, 'Possible_Reporting_Evidence'] == 35.
     assert out.loc[0, 'Status'] == 'tentative'
+
+
+@pytest.mark.parametrize('alpha_checks,reported', [({}, True), ({'Calibration_Anchored': False}, False),
+                                                   ({'Kalpha_Share_vs_Strongest_Interferent': .51}, False),
+                                                   ({'Wide_Kalpha_DeltaDeviance': 8.}, False)])
+def test_calcium_tentative_reporting_uses_both_anchored_windows(alpha_checks, reported):
+    candidates, ident, peaks, cfg = _fixture(delta=7.)
+    candidates.loc[0, ['Element', 'Z']] = ['Ca', 20]
+    ident.fit_lines = [LineCandidate(20, 'Ca', 'Kalpha1', 3.6917, 1.)]
+    peaks.loc[0, 'energy_keV'] = 3.6917
+    alpha = dict(Element='Ca', Calibration_Anchored=True, Kalpha_Response_Reliable=True,
+                 Kalpha_Share_vs_Strongest_Interferent=.85, Kalpha_DeltaDeviance=10., Wide_Kalpha_DeltaDeviance=9.5)
+    alpha.update(alpha_checks)
+    ident.low_z_evidence = [alpha]
+    out = filter_possible_candidates(candidates, ident, peaks, cfg)
+    assert bool(out.loc[0, 'Reportable']) == reported
+    assert out.loc[0, 'Status'] == 'tentative'
+    if reported:
+        assert out.loc[0, 'Possible_Reporting_Evidence'] == 9.5
+        assert out.loc[0, 'Possible_Reporting_Evidence_Source'] == 'calcium_Kalpha_both_anchored_local_windows'
+
+
+@pytest.mark.parametrize('rival_status,regions,wide_delta,expected', [
+    ('not_supported', 0, 6., True), ('not_supported', 0, 1., False),
+    ('supported', 0, 6., None), ('not_supported', 1, 6., None),
+])
+def test_calcium_conditional_overlap_review_keeps_independently_anchored_rivals(rival_status, regions, wide_delta, expected):
+    fit = SimpleNamespace(symbols=['Ca', 'Te'], components=np.array([[40., 39.], [34., 36.]]))
+    identification = SimpleNamespace(fit=fit, candidates=pd.DataFrame([
+        {'Element': 'Ca', 'Status': 'tentative', 'NumIndependentEvidenceRegions': 1},
+        {'Element': 'Te', 'Status': rival_status, 'NumIndependentEvidenceRegions': regions},
+    ]))
+    calls = []
+
+    def profiles(*, excluded_interferent):
+        calls.append(excluded_interferent)
+        return ([{'delta': delta, 'deviance_per_dof': 1.} for delta in (36., 55.)],
+                [{'delta': delta, 'deviance_per_dof': 1.} for delta in (7., wide_delta)])
+
+    review = _calcium_overlap_review(identification, SimpleNamespace(OverlapElements='Te'), 3.8, .09,
+                                     np.array([3.75, 3.83]), AnalysisConfig(), profiles)
+    if expected is None:
+        assert review is None and not calls
+    else:
+        assert calls == ['Te']
+        assert review['Tentative_Match'] == expected
+        assert review['Sample_Blank_DeltaDeviance'] == wide_delta
 
 
 def test_counterfactual_interpretation_stays_possible_without_promotion():

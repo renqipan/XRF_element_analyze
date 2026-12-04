@@ -293,6 +293,8 @@ PY
 
 使用独立空白谱时，程序也会复核 Ca 等轻元素的 Kα 候选峰。复核使用其他峰约束的能量校正和固定峰宽，分别检验两个窗口的峰形和样品相对于空白的证据。峰形明确、样品与空白的区分证据较弱时，通过双窗口筛选的归属按 `tentative` 用灰色标注。两类证据分别记录在 `fit_summary.json` 的 `low_z_measured_background_kalpha_reviews` 中，Ca 的结果也写入 `calcium_analysis.json`。
 
+Ca 的待定筛选也采用两个校正窗口中稳定的 Kα 证据。当主要干扰元素缺乏独立谱线支持时，程序可在局部暂时排除该干扰再核查。通过此检验的 Ca 仅作为备选峰归属，排除的干扰元素和条件证据写入 `calcium_analysis.json`。
+
 Ca诊断另有`calcium_analysis.json`及适用时的`calcium_region.png`。其它辅助文件以当前运行输出为准。
 
 ### 批量输出
