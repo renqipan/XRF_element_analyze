@@ -35,7 +35,7 @@ SUMMARY_COLUMNS = ['Spectrum_File', 'Sample_ID', 'Fit_Status', 'Analysis_Status'
                    'Supported_Elements', 'Possible_Elements', 'Quantitative_Interpretation_Valid',
                    'Failure_Reason', 'Warnings', 'Spectrum_Fit_Image', 'Sample_Output_Directory']
 DENSITY_TABLE_HEADERS = ('元素', '状态', '相对比值', '误差 (1σ)', '相对误差 (%)')
-DENSITY_TEXT_FORMAT = 'UTF-8 BOM; one five-column table per spectrum'
+DENSITY_TEXT_FORMAT = 'UTF-8 BOM; element lists and a five-column table per spectrum'
 
 
 def discover_spectra(input_dir):
@@ -76,7 +76,7 @@ def _display_width(text):
 
 
 def format_density_summary(samples, records):
-    """Render one aligned plain-text table for each input spectrum."""
+    """Render identification lists and an aligned table for each input spectrum."""
     by_spectrum = defaultdict(list)
     for record in records:
         if record.get('Element'):
@@ -86,13 +86,20 @@ def format_density_summary(samples, records):
     lines = []
     for sample in samples:
         filename = sample['Spectrum_File']
+        failed = sample['Fit_Status'] != 'success'
+        missing = '无法判定' if failed else '无'
+        lines.append('文件名：'+' '.join(filename.splitlines()))
+        for label, key in (('确定存在的元素', 'Supported_Elements'), ('其他可能存在的元素', 'Possible_Elements')):
+            symbols = (symbol.strip() for symbol in sample.get(key, '').split(','))
+            elements = ', '.join(symbol for symbol in symbols if symbol)
+            lines.append(f'{label}：{elements or missing}')
+
         rows = by_spectrum[filename]
         if not rows:
-            status = '无报告元素' if sample['Fit_Status'] == 'success' else '分析失败'
+            status = '分析失败' if failed else '无报告元素'
             rows = [('—', status, '—', '—', '—')]
         table = [DENSITY_TABLE_HEADERS, *rows]
         widths = [max(map(_display_width, column)) for column in zip(*table)]
-        lines.append('文件名：'+' '.join(filename.splitlines()))
         for index, row in enumerate(table):
             lines.append('  '.join(cell+' '*(width-_display_width(cell)) for cell, width in zip(row, widths)).rstrip())
             if index == 0:

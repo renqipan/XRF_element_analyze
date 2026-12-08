@@ -65,11 +65,13 @@ def test_directory_batch_spaces_case_collisions_and_failure_continuation(synthet
     assert text.endswith('\n\n')
     blocks = [block.splitlines() for block in text.rstrip('\n').split('\n\n')]
     assert len(blocks) == 4
-    assert all(len(block) == 4 for block in blocks)
+    assert all(len(block) == 6 for block in blocks)
     assert {block[0] for block in blocks} == {'文件名：'+name for name in summary.Spectrum_File}
-    assert all(block[1].split() == ['元素', '状态', '相对比值', '误差', '(1σ)', '相对误差', '(%)'] for block in blocks)
-    assert blocks[0][3].split() == ['—', '分析失败', '—', '—', '—']
-    assert all(block[3].split() == ['Fe', '确定', '1.0', '±', '0', '0.00%'] for block in blocks[1:])
+    assert blocks[0][1:3] == ['确定存在的元素：无法判定', '其他可能存在的元素：无法判定']
+    assert all(block[1:3] == ['确定存在的元素：Fe', '其他可能存在的元素：无'] for block in blocks[1:])
+    assert all(block[3].split() == ['元素', '状态', '相对比值', '误差', '(1σ)', '相对误差', '(%)'] for block in blocks)
+    assert blocks[0][5].split() == ['—', '分析失败', '—', '—', '—']
+    assert all(block[5].split() == ['Fe', '确定', '1.0', '±', '0', '0.00%'] for block in blocks[1:])
     assert valid.groupby('Spectrum_File').Relative_to_Reference.max().eq(1.).all()
     assert not list(output.glob('*.spectrum_fit.png'))
 

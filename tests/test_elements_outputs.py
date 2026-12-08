@@ -28,11 +28,11 @@ def test_summary_table_includes_density_and_both_uncertainties():
              {'Spectrum_File':'sample.mca','Element':'Pm','Element_Status':'ambiguous',
               'Relative_to_Reference':None,'Reference_Element':'Fe'}]
     lines=format_density_summary(samples,records).splitlines()
-    assert lines[0] == '文件名：sample.mca'
+    assert lines[:3] == ['文件名：sample.mca', '确定存在的元素：Fe, Ni', '其他可能存在的元素：Cr, Pm']
     assert lines[-1] == ''
-    assert re.split(r' {2,}', lines[1]) == ['元素', '状态', '相对比值', '误差 (1σ)', '相对误差 (%)']
-    assert len(lines[2].split()) == 5 and set(lines[2]) == {'-', ' '}
-    assert [re.split(r' {2,}', row) for row in lines[3:-1]] == [
+    assert re.split(r' {2,}', lines[3]) == ['元素', '状态', '相对比值', '误差 (1σ)', '相对误差 (%)']
+    assert len(lines[4].split()) == 5 and set(lines[4]) == {'-', ' '}
+    assert [re.split(r' {2,}', row) for row in lines[5:-1]] == [
         ['Fe', '确定', '1.0', '± 0', '0.00%'],
         ['Ni', '确定', '0.2', '暂不可估计', '暂不可估计'],
         ['Cr', '待定', '0.25', '± 0.025', '10.00%'],

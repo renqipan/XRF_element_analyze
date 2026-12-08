@@ -79,12 +79,16 @@ def main(root):
     aggregate=pd.DataFrame(detail['records'],columns=detail['columns'])
     actual = (out/'relative_areal_density_all.txt').read_text(encoding='utf-8-sig')
     text_format = manifest.get('text_format', '')
-    has_tables = text_format == DENSITY_TEXT_FORMAT
+    has_old_tables = text_format == 'UTF-8 BOM; one five-column table per spectrum'
+    has_tables = text_format == DENSITY_TEXT_FORMAT or has_old_tables
     has_uncertainties = 'five content lines' in text_format
     has_confirmed_lines = has_uncertainties or 'four content lines' in text_format
     if has_tables:
         expected = format_density_summary(manifest['samples'], detail['records'])
-        if '待定（弱峰）' in actual:
+        if has_old_tables:
+            expected = ''.join(line for line in expected.splitlines(keepends=True)
+                               if not line.startswith(('确定存在的元素：', '其他可能存在的元素：')))
+        if has_old_tables and '待定（弱峰）' in actual:
             assert _table_cells(actual) == _table_cells(expected)
         else:
             assert actual == expected

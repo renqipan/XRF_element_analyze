@@ -15,10 +15,13 @@ import pandas as pd
 def read_summary(path):
     text = Path(path).read_text(encoding='utf-8-sig')
     lines = text.splitlines()
-    if len(lines) > 1 and lines[1].startswith('元素  '):
+    table_start = next((i for i in (1, 3) if len(lines) > i and lines[i].startswith('元素  ')), None)
+    if table_start is not None:
         result = {}
         for block in text.strip('\n').split('\n\n'):
-            filename, _, _, *rows = block.splitlines()
+            block_lines = block.splitlines()
+            filename = block_lines[0]
+            rows = block_lines[table_start+2:]
             elements = {'supported': [], 'possible': []}
             for row in rows:
                 symbol, status, _ = row.split(maxsplit=2)
