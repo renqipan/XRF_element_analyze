@@ -101,7 +101,7 @@ def test_shared_gain_and_offset_recover_linear_centroid_drift():
 
 
 def test_real_spectrum_multibranch_identity_and_auditable_pairings(tmp_path):
-    result = analyze(ROOT/'SDD_Spectrum/shafa_50kv_20uA.mca', ROOT/'data/calibration.csv',
+    result = analyze(ROOT/'XRF_SDD/shafa_50kv_20uA.mca', ROOT/'data/calibration.csv',
                      ROOT/'data/xrf_relative_sensitivity.csv', tmp_path/'out',
                      AnalysisConfig(energy_range=(1, 40), tube_voltage_kv=50,
                                     lanthanide_reporting=True, noble_gas_reporting=True))
@@ -119,8 +119,9 @@ def test_real_spectrum_multibranch_identity_and_auditable_pairings(tmp_path):
     assert not result['summary']['global_model_valid']
     assert result['summary']['quantitative_interpretation_valid']
     numeric = result['density'].loc[result['density'].Relative_to_Reference.notna()]
-    assert not numeric.empty
-    assert numeric.Element_Status.eq('supported').all()
+    assert {'Fe', 'Pb'} <= set(numeric.loc[numeric.Element_Status.eq('supported'), 'Element'])
+    assert numeric.loc[numeric.Element_Status.ne('supported'), 'Quality_Flags'].str.contains(
+        'conditional_on_pending_element_identity').all()
     assert np.isfinite(numeric.Relative_to_Reference).all()
     assert (numeric.Relative_to_Reference > 0).all()
     pairs = pd.read_csv(tmp_path/'out/peak_line_matches.csv')

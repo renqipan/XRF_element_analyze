@@ -1,7 +1,7 @@
 """Sequential directory analysis with per-sample output and one density TXT.
 
-The long-format density table contains supported-element rows only. Explicit
-failure/no-supported rows retain samples that have no defensible numeric ratios.
+The long-format density table contains reported-element rows, including pending
+identities. Explicit failure and no-element rows retain the other samples.
 No physical acquisition condition is inferred from a sample filename.
 """
 from __future__ import annotations
@@ -52,25 +52,29 @@ def _atomic_txt(path, rows, columns):
 
 
 def format_density_summary(samples,records):
-    """Three content lines and one blank line per input, including failed inputs."""
+    """Four content lines and one blank line per input, including failed inputs."""
     lines=[]
     clean=lambda value:' '.join(str(value).splitlines())
     for sample in samples:
         entries=[]
         references=set()
         for row in records:
-            if row['Spectrum_File']!=sample['Spectrum_File'] or row.get('Element_Status')!='supported':continue
+            if row['Spectrum_File']!=sample['Spectrum_File'] or not row.get('Element'):continue
             ratio=row.get('Relative_to_Reference')
             text='暂不可估计'
             if ratio is not None and pd.notna(ratio):
-                text='%.6g'%ratio
+                text='1.0' if ratio == 1. else '%.6g'%ratio
                 if row.get('Reference_Element'):references.add(str(row['Reference_Element']))
-            entries.append('%s=%s'%(row['Element'],text))
+            element = row['Element'] + ('（待定）' if row['Element_Status'] != 'supported' else '')
+            entries.append('%s=%s'%(element,text))
         failed=sample['Fit_Status']!='success'
-        prefix='确定元素及相对面密度'+('（%s=1）'%next(iter(references)) if len(references)==1 else '')+'：'
+        identity_placeholder = '无法判定' if failed else '无'
+        prefix='报告元素的相对质量面密度比值'+('（%s=1.0）'%next(iter(references)) if len(references)==1 else '')+'：'
         lines.extend(['文件名：'+clean(sample['Spectrum_File']),
+                      '确定存在的元素：'+(clean(sample.get('Supported_Elements','')).replace(',',', ') or identity_placeholder),
+                      '可能存在的元素：'+(clean(sample.get('Possible_Elements','')).replace(',',', ') or identity_placeholder),
                       prefix+('；'.join(entries) or ('无法判定（分析失败）' if failed else '无')),
-                      '可能存在的元素：'+(clean(sample.get('Possible_Elements','')).replace(',',', ') or ('无法判定' if failed else '无')), ''])
+                      ''])
     return '\n'.join(lines)+'\n' if lines else ''
 
 
@@ -119,7 +123,7 @@ def run_batch(input_dir, output_dir, calibration, sensitivity, config=None):
         'failures': 0, 'completed': False,
         'physical_conditions_policy': 'No tube voltage, target, or sensitivity matching inferred from filenames',
         'aggregate_density_txt': 'relative_areal_density_all.txt', 'sample_summary_txt': 'batch_summary.txt',
-        'text_format': 'UTF-8 BOM; three content lines and one blank line per spectrum',
+        'text_format': 'UTF-8 BOM; four content lines and one blank line per spectrum',
         'density_details_json': 'density_details.json',
         'samples': sample_rows,
     }
@@ -162,11 +166,9 @@ def run_batch(input_dir, output_dir, calibration, sensitivity, config=None):
                     'Spectrum_Fit_Image': image_path.relative_to(out).as_posix(),
                     'Sample_Output_Directory': relative_destination}
             prefix.update(Fit_Status=report['fit_status'], Analysis_Status=report.get('analysis_status'))
-            # Defense in depth: no tentative/ambiguous element can enter this table,
-            # even if a caller supplies a broader diagnostic frame as result['density'].
             densities = result['density']
             if not densities.empty:
-                densities = densities.loc[densities.Element.isin(supported) & (densities.Element_Status == 'supported')]
+                densities = densities.loc[densities.Element.isin(supported + possible)]
             if not successful_fit:
                 densities = densities.iloc[:0]
             if not densities.empty:
@@ -176,8 +178,9 @@ def run_batch(input_dir, output_dir, calibration, sensitivity, config=None):
                     if unavailable_reason=='local_area_not_estimable' and record.get('Measurement_Failure_Reason'):
                         unavailable_reason=record['Measurement_Failure_Reason']
                     if unavailable_reason == 'supported':
-                        unavailable_reason = 'no_reliable_supported_reference'
-                    density_rows.append({**prefix, 'Record_Type': 'supported_element', **record, **tail,
+                        unavailable_reason = 'no_reliable_reference'
+                    record_type = 'supported_element' if record['Element_Status'] == 'supported' else 'pending_element'
+                    density_rows.append({**prefix, 'Record_Type': record_type, **record, **tail,
                         'Ratio_Status': 'available' if available else 'unavailable',
                         'Ratio_Unavailable_Reason': '' if available else unavailable_reason})
             else:

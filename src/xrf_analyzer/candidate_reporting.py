@@ -1,8 +1,8 @@
-"""Conservative pending-list presentation, independent of fitting and density.
+"""Conservative pending-list selection, independent of the global fit.
 
 The evidence sources are different conditional tests, not calibrated p-values.
-An unresolved shared peak may support alternative interpretations, never a
-quantitative identity. No candidate status or fitted parameter is modified.
+An unresolved shared peak may support alternative interpretations.
+No candidate status or globally fitted parameter is modified.
 """
 import numpy as np
 
@@ -12,6 +12,12 @@ from .response import FWHM_FACTOR, sigma_kev, line_model_center
 
 PRIMARY = {'Kalpha1', 'Kalpha2', 'Lalpha1', 'Lalpha2', 'Malpha1'}
 PENDING = {'tentative', 'ambiguous', 'unidentifiable'}
+
+
+def pending_for_reporting(candidates):
+    has_peak_evidence = (candidates.q_Fit.notna() if 'q_Fit' in candidates else candidates.Element.notna())
+    return (candidates.Status.isin(PENDING) & candidates.get('Reportable', True)
+            & (has_peak_evidence | candidates.get('Principal_Peak_Observed_For_Possibility', False)))
 
 
 def review_high_energy_kalpha(identification, lines, peaks, counts, energy, edges, config):

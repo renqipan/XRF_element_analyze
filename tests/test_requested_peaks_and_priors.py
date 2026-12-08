@@ -136,7 +136,7 @@ def test_absent_manual_hints_are_not_element_evidence(synthetic):
     assert result['density'].empty
 
 
-def test_manual_mode_computes_supported_only_ratios(synthetic):
+def test_manual_mode_computes_ratios_for_detected_elements(synthetic):
     s,c,t,cfg,_,_=synthetic({'Fe':1000.,'Cu':500.})
     cfg.find_peaks=(6.4039,7.058,8.0478,8.9053)
     cfg.elements=('Fe','Cu','Co','Pb');cfg.reference_element='Fe'
@@ -156,9 +156,9 @@ def test_cli_find_peaks_alias(synthetic,tmp_path):
     assert summary['manual_peaks']['mode']=='user_specified'
 
 
-def test_real_calcium_branch_evidence_and_only_supported_output(tmp_path):
+def test_real_calcium_branch_evidence_and_reported_density(tmp_path):
     cfg=AnalysisConfig(energy_range=(1.,40.),tube_voltage_kv=50)
-    result=analyze(ROOT/'SDD_Spectrum/shafa_50kv_20uA.mca',ROOT/'data/calibration.csv',
+    result=analyze(ROOT/'XRF_SDD/shafa_50kv_20uA.mca',ROOT/'data/calibration.csv',
                    ROOT/'data/xrf_relative_sensitivity.csv',tmp_path/'real',cfg)
     c=result['identification'].candidates.set_index('Element')
     assert c.loc['Ca','Status'] in ('supported','tentative')
@@ -170,16 +170,14 @@ def test_real_calcium_branch_evidence_and_only_supported_output(tmp_path):
     assert beta['Wide_Window_Branch_DeltaDeviance'] is not None
     assert (tmp_path/'real/calcium_region.png').exists()
     assert (tmp_path/'real/calcium_analysis.json').exists()
-    assert set(result['density'].Element_Status)<= {'supported'}
     pending=pd.read_csv(tmp_path/'real/elements_need_confirmation.csv')
-    assert not set(pending.Element).intersection(result['density'].Element)
-    assert set(result['density'].Element)<=set(c.index[c.Status=='supported'])
+    assert set(result['density'].Element)==set(pending.Element) | set(c.index[c.Status=='supported'])
 
 
 def test_user_full_example_on_real_spectrum(tmp_path):
     values=(3.69,3.688,6.4,7.06,10.5,12.6,14.7,9.98,11.9)
     cfg=AnalysisConfig(energy_range=(1.,40.),tube_voltage_kv=50,find_peaks=values)
-    result=analyze(ROOT/'SDD_Spectrum/shafa_50kv_20uA.mca',ROOT/'data/calibration.csv',
+    result=analyze(ROOT/'XRF_SDD/shafa_50kv_20uA.mca',ROOT/'data/calibration.csv',
                    ROOT/'data/xrf_relative_sensitivity.csv',tmp_path/'manual',cfg)
     c=result['identification'].candidates.set_index('Element')
     assert all(c.loc[s,'Status']=='supported' for s in ['Fe','Hg','Pb'])
@@ -188,7 +186,7 @@ def test_user_full_example_on_real_spectrum(tmp_path):
     assert result['summary']['parameters']['find_peaks']==values
     fit=result['identification'].fit
     assert fit.line_centers and set(fit.line_centers.values())<=set(values)
-    assert set(result['density'].Element_Status)<= {'supported'}
+    assert set(result['density'].Element)==set(result['summary']['elements_need_confirmation']) | set(c.index[c.Status=='supported'])
     assert (tmp_path/'manual/element_classes.csv').exists()
 
 

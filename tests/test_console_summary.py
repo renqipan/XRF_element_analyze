@@ -16,13 +16,16 @@ def test_summary_reports_numeric_and_withheld_ratios_and_possible_elements():
             {'Element': 'Ca', 'Reference_Element': 'Fe', 'Relative_to_Reference': .25,
              'Quantification_Status': 'supported'},
             {'Element': 'Fe', 'Reference_Element': None, 'Relative_to_Reference': np.nan,
-             'Quantification_Status': 'global_model_mismatch'}])}
+             'Quantification_Status': 'global_model_mismatch'},
+            {'Element': 'Ag', 'Reference_Element': 'Fe', 'Relative_to_Reference': .1,
+             'Quantification_Status': 'supported'}])}
     stream = StringIO()
     print_run_summary(result, stream)
     output = stream.getvalue()
     assert 'Ca, Fe' in output and 'Ca / Fe = 0.25' in output
     assert 'Fe：暂不可估计（global_model_mismatch）' in output
-    assert '待定，不参与面密度计算）：Ag' in output
+    assert 'Ag（待定） / Fe = 0.1' in output
+    assert '可能存在（待定）：Ag' in output
 
 
 def test_failure_reports_no_fabricated_identity_or_ratio():

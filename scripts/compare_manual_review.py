@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare manual hypotheses with actual four-line batch TXT outputs.
+"""Compare manual hypotheses with current or historical batch TXT outputs.
 
 This script is for review only; its reference JSON never enters the analyzer.
 Missing suggestions and extra detections are disagreements, not measured errors.
@@ -14,14 +14,19 @@ import pandas as pd
 
 def read_summary(path):
     lines = Path(path).read_text(encoding='utf-8-sig').splitlines()
-    if len(lines) % 4 or any(lines[i] for i in range(3, len(lines), 4)):
-        raise ValueError('Expected three content lines and one blank line per spectrum')
+    five_line_format = len(lines) > 1 and lines[1].startswith('确定存在的元素：')
+    block_size = 5 if five_line_format else 4
+    if len(lines) % block_size or any(lines[block_size-1::block_size]):
+        raise ValueError('Expected a blank separator after each spectrum block')
     result = {}
-    for i in range(0, len(lines), 4):
+    for i in range(0, len(lines), block_size):
         name = lines[i].split('：', 1)[1]
+        confirmed = lines[i+1].split('：', 1)[1]
         pending = lines[i+2].split('：', 1)[1].strip()
-        result[name] = {'supported': re.findall(r'\b([A-Z][a-z]?)=', lines[i+1].split('：', 1)[1]),
-                        'possible': [] if pending == '无' else [s.strip() for s in pending.split(',')]}
+        result[name] = {
+            'supported': re.findall(r'\b[A-Z][a-z]?\b' if five_line_format else r'\b([A-Z][a-z]?)=', confirmed),
+            'possible': [] if pending in ('无', '无法判定') else [s.strip() for s in pending.split(',')],
+        }
     return result
 
 

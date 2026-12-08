@@ -18,15 +18,21 @@ def print_run_summary(result, stream=None):
         print('  实测背景全谱scale：%.6g' % measured['scale'],file=stream)
     if summary.get('quantification_method')=='local-peaks':
         print('  定量依据：局部净峰面积 / 相对灵敏度',file=stream)
-    if not supported:
-        print('  无可报告的支持元素', file=stream)
+    if result['density'].empty:
+        print('  无可报告的元素', file=stream)
     for row in result['density'].itertuples(index=False):
+        element = row.Element + ('（待定）' if row.Element in possible else '')
         ratio = row.Relative_to_Reference
         if ratio is not None and math.isfinite(float(ratio)):
-            print('  %s / %s = %.6g' % (row.Element, row.Reference_Element, ratio), file=stream)
+            print('  %s / %s = %.6g' % (element, row.Reference_Element, ratio), file=stream)
         else:
-            print('  %s：暂不可估计（%s）' % (row.Element, row.Quantification_Status), file=stream)
-    print('可能存在（待定，不参与面密度计算）：' + (', '.join(possible) or '无'), file=stream, flush=True)
+            reason = row.Quantification_Status
+            if reason == 'local_area_not_estimable':
+                reason = row.Measurement_Failure_Reason or reason
+            if reason == 'supported':
+                reason = '参考元素暂不可估计'
+            print('  %s：暂不可估计（%s）' % (element, reason), file=stream)
+    print('可能存在（待定）：' + (', '.join(possible) or '无'), file=stream, flush=True)
 
 
 def print_failed_summary(spectrum, error, stream=None):

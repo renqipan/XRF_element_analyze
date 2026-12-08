@@ -150,12 +150,16 @@ def test_pb_with_overlapped_beta_region(synthetic):
     assert len(near) <= 1  # Pb beta does not need its own local maximum, distinct from Kr.
 
 
-def test_pb_as_restricted_region_not_quantified(synthetic):
+def test_pb_as_restricted_region_yields_only_conditional_density(synthetic):
     data = synthetic({'Pb': 600}, energy_range=(9.9, 10.9))
     result = run(data)
     assert status(result, 'Pb') in ('tentative', 'ambiguous', 'unidentifiable')
     assert status(result, 'As') != 'supported'
-    assert result['density'].Fraction_among_Reported_Elements.isna().all()
+    row, = result['density'].itertuples(index=False)
+    assert row.Element == 'Pb'
+    assert row.Area_Counts > 0.
+    assert row.Element_Status != 'supported'
+    assert 'conditional_on_pending_element_identity' in row.Quality_Flags
 
 
 def test_roi_truncated_area_not_renormalized(synthetic):

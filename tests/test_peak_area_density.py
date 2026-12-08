@@ -18,7 +18,7 @@ def shafa_local_density(tmp_path_factory):
     settings = json.loads((ROOT/'configs/shafa.json').read_text())
     settings['quantification_method'] = 'local-peaks'
     settings.update(lanthanide_reporting=True, noble_gas_reporting=True)
-    return analyze(ROOT/'SDD_Spectrum/shafa_50kv_20uA.mca',
+    return analyze(ROOT/'XRF_SDD/shafa_50kv_20uA.mca',
                    ROOT/'data/calibration.csv', ROOT/'data/xrf_relative_sensitivity.csv',
                    tmp_path_factory.mktemp('shafa_local_density'), AnalysisConfig(**settings))
 
@@ -45,23 +45,23 @@ def test_real_supported_elements_have_measured_area_density_despite_global_misma
         assert row.q_Fit == pytest.approx(identification.fit.q[i])
 
 
-def test_pending_elements_are_not_density_denominator_members(shafa_local_density):
+def test_reported_pending_elements_are_measured_and_valid_areas_enter_denominator(shafa_local_density):
     result = shafa_local_density
     candidates = result['identification'].candidates
     density = result['density']
     supported = set(candidates.loc[candidates.Status == 'supported', 'Element'])
     pending = set(result['summary']['elements_need_confirmation'])
-    assert set(density.Element) == supported
+    assert set(density.Element) == supported | pending
     assert 'Cr' in pending
-    # A failed Pm identity can now be not_supported rather than tentative;
-    # either state must stay outside the quantitative denominator.
     assert candidates.set_index('Element').loc['Pm','Status'] != 'supported'
-    assert not set(density.Element) & pending
     eligible = set(result['summary']['reference']['fraction_denominator_elements'])
-    assert eligible and eligible <= supported and not eligible & pending
+    assert eligible & pending
     numeric = density.loc[density.Relative_to_Reference.notna()]
     assert set(numeric.Element) == eligible
     assert numeric.Fraction_among_Reported_Elements.sum() == pytest.approx(1.)
+    assert numeric.q_Area.to_numpy() == pytest.approx((numeric.Area_Counts/numeric.Sensitivity_Sum).to_numpy())
+    unmeasured = density.loc[~density.Element.isin(eligible)]
+    assert unmeasured.Measurement_Failure_Reason.fillna('').str.len().gt(0).all()
 
 
 def test_explicit_sensitivity_excitation_conflict_still_withholds_area_ratios(synthetic):

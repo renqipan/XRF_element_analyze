@@ -8,6 +8,9 @@ from scipy.special import xlogy
 from .response import FWHM_FACTOR, gaussian_response, sigma_kev, line_model_center
 
 
+SAMPLE_BLANK_MIN_DELTA_DEVIANCE = 2.71
+
+
 def _refined_alpha_profile(symbol, alpha, lines, counts, energy, edges, fit, config, radius,
                            *, excluded_interferent=None):
     """Profile interference and local response under both identity hypotheses."""
@@ -123,7 +126,7 @@ def _calcium_overlap_review(identification, row, center, sigma, energy, config, 
     shape_delta = min(profile['delta'] for profile in sample)
     blank_delta = min(profile['delta'] for profile in joint)
     passed = (shape_delta >= max(config.low_z_kalpha_min_delta, config.possible_min_delta_deviance)
-              and blank_delta >= 2.71 and all(profile['deviance_per_dof'] <= config.max_deviance_per_dof
+              and blank_delta >= SAMPLE_BLANK_MIN_DELTA_DEVIANCE and all(profile['deviance_per_dof'] <= config.max_deviance_per_dof
                                              for profile in sample+joint))
     return {'Excluded_Interferent': rival, 'Sample_Profiles': sample, 'Sample_Blank_Profiles': joint,
             'DeltaDeviance': shape_delta, 'Sample_Blank_DeltaDeviance': blank_delta, 'Tentative_Match': bool(passed)}
@@ -191,11 +194,11 @@ def review_measured_background_kalpha(identification, peaks, counts, energy, edg
         # sample/blank comparison uses a weaker one-sided screening threshold;
         # a pass can only report a possible identity with uncertain origin.
         reportable = (good_shape and shape_delta >= max(config.low_z_kalpha_min_delta, config.possible_min_delta_deviance)
-                      and blank_delta >= 2.71)
+                      and blank_delta >= SAMPLE_BLANK_MIN_DELTA_DEVIANCE)
         alternative = None
         source = 'fixed_low_Z_Kalpha_shape_and_measured_blank'
         if (symbol == 'Ca' and row.Status == 'tentative' and good_shape
-                and shape_delta >= config.possible_min_delta_deviance and blank_delta < 2.71
+                and shape_delta >= config.possible_min_delta_deviance and blank_delta < SAMPLE_BLANK_MIN_DELTA_DEVIANCE
                 and calcium_alpha.get('Kalpha_Share_vs_Strongest_Interferent', 1.) < config.low_z_min_kalpha_share):
             alternative = _calcium_overlap_review(identification, row, center, sigma, energy, config, profiles)
             if alternative and alternative['Tentative_Match']:

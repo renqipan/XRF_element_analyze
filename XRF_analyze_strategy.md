@@ -10,7 +10,7 @@
 
 `Status`为身份状态：supported、tentative、not_supported、ambiguous、unidentifiable。`Quantification_Status`表示所选定量方法的峰面积/强度、响应和协方差是否允许计算比例；`Global_Quantification_Status`保留全谱模板诊断。分支比失配不能直接撤销明确的多能量身份，也不必否定另外一个已独立测量的主线面积；常见性不能把歧义变成确证。
 
-`relative_areal_density.csv`仅写身份supported的元素。其比例还必须通过定量门控。所有候选另写`element_diagnostics.csv`；待定/歧义清单写`elements_need_confirmation.csv`并在日志提示。未确证元素不参与分母、参考选择和比例传播。
+`relative_areal_density.csv` 包含所有报告的确定、待定及歧义元素。通过局部面积检查的元素参与比值计算、归一化和误差传播。候选诊断见 `element_diagnostics.csv`，待定名单见 `elements_need_confirmation.csv`。待定元素的数值以峰归属成立为条件。
 
 ## 2. 输入与不变约束
 
@@ -88,7 +88,7 @@
 
 分类覆盖118元素，默认general为51常见、67非常见。heritage/archaeology/minerals场景可切换，none关闭。规则源见`element_prior.py`，完整导出见`data/element_classes.csv`及两类独立CSV。
 
-先验只介入有限接近分数范围，不能覆盖显著更好的非常见元素模型，不能丢弃非常见元素，不能改变S和能量。输出偏好和竞争解释。不可辨识时，即使优先展示常见元素，也继续标为未确证并排除定量。
+先验只在分数接近时影响排序，保留非常见元素、原有灵敏度和谱线能量。输出偏好和竞争解释。局部拟合无法分辨的重叠主峰保留待定状态和面积测量失败原因。
 
 ## 7. 低Z元素与弱分支的原始计数检验
 
@@ -154,7 +154,7 @@ A为该组完整净面积，rho为质量面密度，C包含公共入射通量、
 
 ### 9.3 局部原始计数测量
 
-默认`--quantification-method local-peaks`，只对身份supported的元素尝试主线定量。候选主组为可测Kα/Lα/Mα及其不可分同组谱线，按可用灵敏度选主组，不按哪个实测q最大挑线。主组内部保留已有相对S；可分辨的其它支持元素线组具有独立非负幅度，不强制远处分支共享q。
+默认 `--quantification-method local-peaks` 对所有报告元素测量特征峰净面积。候选主组为可测 Kα/Lα/Mα 及其不可分同组谱线。待定元素优先使用已匹配到观测峰的主线组，再按可用灵敏度排序。主组保留已有相对 S，可分辨的其它支持元素线组具有独立非负幅度。
 
 每个主组分别用窄/宽窗口拟合原始Poisson计数：局部正的连续背景、主组和进入窗口的邻峰共同参与。邻峰作为干扰参数，未确证元素不因此获得面密度身份；对于未确证干扰保留同初始空穴层的比例约束，避免假设的微弱谱线获得无限自由面积。L1/L2/L3等不同层不跨层绑比例。
 
@@ -172,11 +172,11 @@ A为该组完整净面积，rho为质量面密度，C包含公共入射通量、
 
 信息矩阵只包含真正自由的参数。固定背景scale的标准差为0、影响函数为0；不可辨识、失败或处于非负边界的自由scale不采用伪逆有限值充当标准差。此时局部条件面积仍导出，并注明`background_scale_uncertainty_not_estimable`或`background_scale_boundary_profile_required`，面密度比值暂不可估计。
 
-仅`Status=supported`的元素进入主面密度文件；真正参与分母、参考选择及比例传播的集合还要求正`q_Area`、可估计误差和通过局部测量检查。参考自动选相对面积误差小者，或使用用户指定；显式参考不可测时不暗换参考。不确定/无元素时不除零。统计分量与合并误差分列，`q_Fit`及全谱状态继续保留。
+主面密度文件保留所有报告元素。计算比值和归一化份额需要正 `q_Area`、可估计误差和通过局部面积检查。自动归一化以同一样品中最大的可测 `q_Area` 为分母，对应比值为 1.0。全谱模板模式以最大的可测 `q_Fit` 为分母。显式参考不可测时比值留空。文件保留统计和合并误差、`q_Fit` 及全谱状态。
 
 摘要将`global_model_valid`与`quantitative_interpretation_valid`分开。全谱失配但局部主线可测时，后者可以为true；它表示存在条件于给定S和局部模型的可报告比例，并不表示全谱模型通过或真实成分已得到外部验证。`local_quantification_valid`还明确局部方法是否有合格集合。
 
-`--quantification-method global-template`兼容旧版严格策略：使用全谱`q_Fit`及包含背景/响应/辅助幅度的Poisson协方差，全局严重失配、分支比失配、响应/可辨识性或源条件冲突仍阻止其比例。可选Poisson bootstrap仍需说明固定候选和模型选择的条件性。
+`--quantification-method global-template` 在仅有确定元素时使用全谱 `q_Fit` 和包含背景、响应及辅助幅度的 Poisson 协方差。全谱模式保留对模型失配、可辨识性和源条件的检查。报告含待定元素时，所有元素统一使用局部净峰面积/S，以保持分子和分母使用同一测量方法。
 
 输出始终`apparent_relative_areal_density`；未知公共C时不能输出绝对g/cm²。厚样品、分层、自吸收、源S及效率的未知系统效应不会因得到数值比值而消失；局部统计、过散度和窗差误差不等于这些系统偏差。
 
@@ -188,7 +188,7 @@ A为该组完整净面积，rho为质量面密度，C包含公共入射通量、
 
 局部测量保存为`quantification_peaks.csv`（主线净面积、S、q_Area、分支、误差和失败原因）、`quantification_audit.json`（双窗口、邻峰策略、局部响应及协方差）、`quantification_fit.csv`和`quantification_regions.png`（原始计数、局部拟合与残差）。全谱`fitted_lines.csv`仍保存`Net_Area=q_Fit*S`，不伪装成独立面积。`relative_areal_density.csv`和批量TXT同时保留两种q的区别、定量方法与全谱状态。
 
-根目录`analyze_all_spectrums.sh`逐个处理`XRF_SDD/`顶层MCA/CSV，结果写到`XRF_Analyze_results/`。每份样品保存完整报告，并在结果根目录复制一张`<完整文件名>.spectrum_fit.png`。所有样品比值合并到同一个`relative_areal_density_all.txt`，为UTF-8 BOM制表符分隔TXT；逐样品状态见`batch_summary.txt`，清单见JSON。同名不同扩展名不会互相覆盖；失败样品保留状态后继续，最终返回非零。每次成功写入更新汇总以保留进度。不从文件名推断管电压、靶材或灵敏度匹配关系。
+根目录 `analyze_all_spectrums.sh` 默认逐个处理 `XRF_SDD/` 顶层的 MCA 和 CSV，结果写到 `XRF_Analyze_results/`。每份样品保存完整报告，并在结果根目录复制元素标注图。所有样品的比值写入 UTF-8 BOM 文本 `relative_areal_density_all.txt`，逐样品状态见 `batch_summary.txt`。失败样品保留状态后继续处理，批处理最终返回非零。汇总随处理进度更新。激发条件和灵敏度匹配由输入元数据及配置确定。
 
 自动化测试包含已知真值的泊松谱、真实MCA、零/低计数、标定错误、无可用谱线、峰边界、重叠、同层补线、手动输入、两种坐标、先验平局与强罕见元素证据、低Z弱Kβ、独立标定锚点、支持元素专用比例、终端输出和批量失败隔离。最新执行记录见`VALIDATION.md`。
 
@@ -197,6 +197,6 @@ A为该组完整净面积，rho为质量面密度，C包含公共入射通量、
 
 ## 简洁交付格式
 
-批量`relative_areal_density_all.txt`每个输入严格四行，顺序为文件名、支持元素及相对面密度（注明参考）、待定元素、空白行。未确证者不进入分母；无法估计及失败明确文字标记，不能用0补缺。完整数值和误差另存`density_details.json`。
+批量 `relative_areal_density_all.txt` 每个输入严格五行，顺序为文件名、确定存在的元素、可能存在的元素、报告元素的相对质量面密度比值和空白行。比值行标注参考元素、待定身份及无法估计的项。完整数值和误差见 `density_details.json`。
 
 单谱新增`name_elements.png`，仅绘制Observed raw count与由实测峰匹配和拟合贡献共同支持的元素标签。批量根目录复制该图，不再复制带MCA扩展名的spectrum_fit图；完整诊断图留在逐谱子目录。若同stem的MCA/CSV并存，分别用elements_mca/、elements_csv/子目录，保持图片名仍为name_elements.png。

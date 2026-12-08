@@ -1,4 +1,4 @@
-"""A stricter pending list must not alter identities, areas or density."""
+"""Pending reporting controls quantification scope while preserving the global fit."""
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,6 +16,7 @@ from xrf_analyzer.low_z import _calcium_overlap_review
 from xrf_analyzer.peak_detection import detect_peaks
 from xrf_analyzer.pipeline import analyze
 from xrf_analyzer.response import gaussian_response, sigma_kev
+from xrf_analyzer.visualization import _peak_element_labels
 
 
 def _fixture(delta=6.5, anchored=True, status='tentative', branch=(), reviews=(), overlaps=()):
@@ -148,6 +149,7 @@ def test_high_energy_ba_doublet_reporting_and_peak_labels(tmp_path, monkeypatch,
     energy = np.arange(601)*.075
     edges = np.r_[energy-.0375, energy[-1]+.0375]
     cfg = AnalysisConfig(energy_range=(3, 40), elements=('Ba',), fit_response=False,
+                         quantification_method='global-template',
                          fwhm_ref_kev=.28, complete_atomic_lines=False, tube_voltage_kv=tube_voltage)
     expected = np.full_like(energy, 6.)
     for line in load_sensitivity(sensitivity).lines:
@@ -168,10 +170,10 @@ def test_high_energy_ba_doublet_reporting_and_peak_labels(tmp_path, monkeypatch,
     monkeypatch.setattr(Figure, 'savefig', capture)
     output = tmp_path/'report'
     result = analyze(spectrum, calibration, sensitivity, output_dir=output, config=cfg)
-    assert result['density'].empty
     candidate = result['identification'].candidates.set_index('Element').loc['Ba']
     evidence = result['summary']['high_energy_kalpha_evidence']
     if tube_voltage == 35.:
+        assert result['density'].empty
         assert candidate.Status == 'not_supported'
         assert not evidence
         assert not labels['spectrum_fit.png'] and not labels['sample_elements.png']
@@ -179,6 +181,13 @@ def test_high_energy_ba_doublet_reporting_and_peak_labels(tmp_path, monkeypatch,
 
     assert candidate.Status == 'tentative'
     assert pd.isna(candidate.q_Fit)
+    density, = result['density'].itertuples(index=False)
+    assert density.Quantification_Method == 'local-peaks'
+    assert density.Element_Status == 'tentative'
+    assert set(density.Selected_Branches.split('+')) == {'Kalpha1', 'Kalpha2'}
+    assert density.q_Area == pytest.approx(density.Area_Counts/density.Sensitivity_Sum)
+    assert density.q_Area == pytest.approx(2000., rel=.15)
+    assert density.Reference_Element == 'Ba' and density.Relative_to_Reference == 1.
     assert result['summary']['elements_need_confirmation'] == ['Ba']
     match, = evidence
     center = match['Observed_Centroid_keV']
@@ -223,22 +232,25 @@ def test_low_z_review_separates_a_possible_sample_peak_from_a_blank_peak(tmp_pat
     result = analyze(spectrum, calibration, sensitivity, output, cfg, background_spectrum=background)
     review, = result['summary']['low_z_measured_background_kalpha_reviews']
     assert review['DeltaDeviance'] >= cfg.low_z_kalpha_min_delta
-    assert result['density'].empty
     assert review['Tentative_Match'] != blank_only
     if blank_only:
+        assert result['density'].empty
         assert 'Ca' not in result['summary']['elements_need_confirmation']
         assert not labels['spectrum_fit.png'] and not labels['sample_elements.png']
         return
 
     assert review['Sample_Blank_DeltaDeviance'] < cfg.possible_min_delta_deviance
     assert result['summary']['elements_need_confirmation'] == ['Ca']
+    density, = result['density'].itertuples(index=False)
+    assert density.Element_Status == 'tentative'
+    assert density.q_Area == pytest.approx(density.Area_Counts/density.Sensitivity_Sum)
     row = pd.read_csv(output/'peak_assignments.csv').set_index('peak_id').loc[review['Peak_ID']]
     assert (row.Elements, row.Status) == ('Ca', 'tentative')
     center = pytest.approx(review['Observed_Centroid_keV'], abs=.037)
     assert labels['spectrum_fit.png'] == labels['sample_elements.png'] == [('Ca', 'dimgray', center)]
 
 
-def test_real_reporting_tightening_preserves_every_fitted_parameter_and_density():
+def test_real_reporting_tightening_preserves_global_fit_and_limits_density_to_reported_elements():
     root = Path(__file__).resolve().parents[1]
     spectrum = root/'XRF_SDD/pos1_40keV_80uA.mca'
     if not spectrum.exists():
@@ -248,8 +260,12 @@ def test_real_reporting_tightening_preserves_every_fitted_parameter_and_density(
     before = analyze(*args, config=replace(cfg, possible_min_delta_deviance=0.))
     after = analyze(*args, config=cfg)
     np.testing.assert_array_equal(before['identification'].fit.parameters, after['identification'].fit.parameters)
-    pd.testing.assert_frame_equal(before['density'], after['density'])
     pd.testing.assert_series_equal(before['identification'].candidates.Status, after['identification'].candidates.Status)
     assert set(after['summary']['elements_need_confirmation']) < set(before['summary']['elements_need_confirmation'])
     assert 'Ni' in after['summary']['elements_need_confirmation']
     assert 'Tc' not in after['summary']['elements_need_confirmation']
+    assert set(after['density'].Element) == set(before['density'].Element) - {'Tc'}
+    annotations = {symbol for label in _peak_element_labels(after)
+                   for status in ('supported', 'tentative') for symbol in label[status]}
+    assert 'Ni' in annotations
+    assert annotations <= set(after['density'].Element)

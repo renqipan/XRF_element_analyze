@@ -1,17 +1,28 @@
 # XRF Spectrum Analyzer
 
-本程序分析SDD测量的XRF原始计数谱，完成自动寻峰、元素识别、谱峰拟合，并对身份获得支持且通过定量检查的元素计算**表观相对质量面密度**。支持单谱、多个指定谱和整个目录的批量分析。
+本程序分析SDD测量的XRF原始计数谱，完成自动寻峰、元素识别和谱峰拟合。所有报告的确定元素和待定元素均参与净峰面积测量及**表观相对质量面密度**计算。支持单谱、多个指定谱和整个目录的批量分析。
 
 当前版本为0.5.0。单谱命令默认分析参数与`configs/shafa.json`一致：**Ag靶、50kV、1–40keV、自动寻峰并保存中间文件**，参考元素自动选择。参数仍可覆盖。批处理默认Ag靶；额外背景参考默认关闭。
 
 ## 1. 安装和查看帮助
 
-以下命令在项目根目录执行。项目要求Python ≥3.8；依赖NumPy、SciPy、pandas、Matplotlib和xraylib，版本范围见[pyproject.toml](pyproject.toml)。
+以下命令在项目根目录执行。项目要求 Python 3.8 或更新版本，依赖版本范围见 [pyproject.toml](pyproject.toml)。
+
+Ubuntu
 
 ```bash
 python3 -m venv .venv
 .venv/bin/python -m pip install -e '.[test]'
 ```
+
+Windows 11 的 Git Bash
+
+```bash
+py -3 -m venv .venv
+./.venv/Scripts/python.exe -m pip install -e '.[test]'
+```
+
+若 Windows 上的 Python 通过 `python` 调用，可使用 `python -m venv .venv` 创建环境。后文直接调用解释器的命令，在 Git Bash 中使用 `./.venv/Scripts/python.exe`。
 
 如果项目的`.venv`已经安装完成，直接使用后文命令即可，无需重复安装或激活环境。安装后也可使用`xrf-analyze analyze ...`入口，本文统一采用模块命令。
 
@@ -37,7 +48,7 @@ PYTHON_BIN=.venv/bin/python bash scripts/verify.sh
 
 | 输入 | 要求 | 项目示例 |
 |---|---|---|
-| 样品谱 | Amptek PMCA ASCII MCA，或含`counts`列的CSV；原始计数为非负整数 | `SDD_Spectrum/shafa_50kv_20uA.mca` |
+| 样品谱 | Amptek PMCA ASCII MCA，或含`counts`列的CSV；原始计数为非负整数 | `XRF_SDD/shafa_50kv_20uA.mca` |
 | 能量标定CSV | 至少两个不同道号的线性标定点，能量单位keV | `data/calibration.csv` |
 | 灵敏度CSV | 跨元素共同尺度的九分支S表，不逐行归一化 | `data/xrf_relative_sensitivity.csv` |
 | 独立背景，可选 | 原始计数；通道和标定匹配，覆盖分析域；默认不使用 | 自行提供条件适配的空白谱 |
@@ -77,7 +88,7 @@ Element,Kalpha1,Kalpha2,Kbeta1,Lalpha1,Lalpha2,Lbeta1,Lbeta2,Lgamma1,Malpha1
 
 ```bash
 .venv/bin/python -m xrf_analyzer analyze \
-  --spectrum SDD_Spectrum/shafa_50kv_20uA.mca \
+  --spectrum XRF_SDD/shafa_50kv_20uA.mca \
   --output-dir results/shafa_default
 ```
 
@@ -87,7 +98,7 @@ Element,Kalpha1,Kalpha2,Kbeta1,Lalpha1,Lalpha2,Lbeta1,Lbeta2,Lgamma1,Malpha1
 
 ```bash
 .venv/bin/python -m xrf_analyzer analyze \
-  --spectrum SDD_Spectrum/shafa_50kv_20uA.mca \
+  --spectrum XRF_SDD/shafa_50kv_20uA.mca \
   --calibration data/calibration.csv \
   --sensitivity data/xrf_relative_sensitivity.csv \
   --config configs/shafa.json \
@@ -167,10 +178,10 @@ PY
 | `--tube-voltage-kv 50` | 单谱默认50kV；批处理按其配置，不从文件名猜测 |
 | `--scatter-angle-deg 90` | 已知散射角，单位度；默认不指定 |
 | `--energy-range 1 40` | 分析能区keV，与有效采集域相交 |
-| `--reference-element Fe` | 显式指定参考；默认从合格元素中选相对误差较小者 |
+| `--reference-element Fe` | 显式指定参考。默认以可定量的报告元素中质量面密度最大者为 1.0。 |
 | `--elements Fe,Ca,Cu,Hg,Pb` | 限制候选元素；默认无白名单 |
 | `--exclude-elements Pm,Tc` | 排除指定元素 |
-| `--quantification-method local-peaks` | 默认局部净面积/S定量；`global-template`使用严格全谱模板模式 |
+| `--quantification-method local-peaks` | 默认使用局部净面积/S。`global-template` 在仅有确定元素时使用严格全谱模板。有待定元素时统一使用局部净面积/S。 |
 | `--element-prior heritage` | 场景先验：`general`（默认）、`heritage`、`archaeology`、`minerals`、`none` |
 | `--lanthanide-reporting True` | 允许 La–Lu 参与候选拟合，仅报告并标注 `supported` 元素。默认 `False`，排除该组候选。 |
 | `--noble-gas-reporting True` | 允许第 18 族元素和 Re 参与候选拟合，仅报告并标注 `supported` 元素。默认 `False`，排除这些候选。 |
@@ -188,7 +199,7 @@ PY
 
 ```bash
 .venv/bin/python -m xrf_analyzer analyze \
-  --spectrum SDD_Spectrum/shafa_50kv_20uA.mca \
+  --spectrum XRF_SDD/shafa_50kv_20uA.mca \
   --calibration data/calibration.csv \
   --sensitivity data/xrf_relative_sensitivity.csv \
   --config configs/shafa_manual_reference.json \
@@ -204,6 +215,8 @@ PY
 接近但不同的中心可保留，未分辨中心仍只算一份独立观测证据。精确重复、空列表、非正值、NaN和无穷值拒绝。输入峰心不会自动确证元素；未列出的其它已知分支仍参与检验。
 
 ## 6. 整个目录批量分析
+
+Ubuntu 和 Windows 11 的 Git Bash 使用同一条批处理命令。
 
 ```bash
 ./analyze_all_spectrums.sh
@@ -234,7 +247,7 @@ PY
 
 | 环境变量 | 用途 |
 |---|---|
-| `PYTHON_BIN` | Python解释器，默认优先使用项目`.venv/bin/python` |
+| `PYTHON_BIN` | 指定一个 Python 可执行文件或命令。默认优先使用 Ubuntu 的 `.venv/bin/python` 或 Git Bash 的 `.venv/Scripts/python.exe`。 |
 | `XRF_INPUT_DIR` / `XRF_OUTPUT_DIR` | 输入/输出目录 |
 | `CALIBRATION_FILE` / `SENSITIVITY_FILE` | 标定/灵敏度文件 |
 | `XRF_CONFIG` | 配置JSON |
@@ -274,9 +287,9 @@ PY
 | `calibration_result.json`、`calibration.png` | 标定及有效采集域 |
 | `detected_peaks.csv` | 观测/指定峰心、宽度、面积及误差 |
 | `element_candidates.csv`、`element_diagnostics.csv` | 候选身份及定量状态 |
-| `elements_need_confirmation.csv` | 待定/歧义元素，排除定量 |
+| `elements_need_confirmation.csv` | 待定及歧义元素的识别证据 |
 | `peak_line_matches.csv`、`peak_assignments.csv` | 峰与谱线候选配对、归属 |
-| `relative_areal_density.csv` | 仅身份支持元素；通过定量检查才填写比值 |
+| `relative_areal_density.csv` | 确定及待定元素、净峰面积、灵敏度和相对面密度比值。通过定量检查才填写比值。 |
 | `quantification_peaks.csv`、`quantification_audit.json` | 局部净面积、对应S、误差及失败原因（局部模式） |
 | `quantification_fit.csv`、`quantification_regions.png` | 局部面积拟合与图 |
 | `fitted_lines.csv`、`fitted_groups.csv` | 全谱模板逐线/组面积，区别于局部测量面积 |
@@ -289,7 +302,7 @@ PY
 
 `spectrum_fit.png` 和 `<谱文件stem>_elements.png` 使用同一组峰标注。`supported` 元素用黑色，可报告的 `tentative` 元素用深灰色。同一峰匹配到两类元素时，标签分行显示。可报告的待定元素若未通过拟合贡献筛选，会优先标注在匹配度最高的主线峰处。
 
-自动识别在 31–40 keV 使用局部背景调整寻峰门槛，默认将峰显著性门槛从 3.5 降到 3.0，并保留用户设置的更低门槛。对 Ba 等元素在该区间重叠的 Kα 双线，程序会在两个局部窗口分别核查。通过核查的待定元素在两张图的同一观测峰处用灰色标注，证据可在 `fit_summary.json` 的 `high_energy_kalpha_evidence` 和 `peak_assignments.csv` 中查看。身份确认和相对面密度计算仍按原有标准执行。
+自动识别在 31–40 keV 使用局部背景调整寻峰门槛，默认将峰显著性门槛从 3.5 降到 3.0，并保留用户设置的更低门槛。对 Ba 等元素在该区间重叠的 Kα 双线，程序会在两个局部窗口分别核查。通过核查的待定元素在两张图的同一观测峰处用灰色标注，其面积通过对应的 Kα 双线测量。识别证据见 `fit_summary.json` 的 `high_energy_kalpha_evidence` 和 `peak_assignments.csv`。
 
 使用独立空白谱时，程序也会复核 Ca 等轻元素的 Kα 候选峰。复核使用其他峰约束的能量校正和固定峰宽，分别检验两个窗口的峰形和样品相对于空白的证据。峰形明确、样品与空白的区分证据较弱时，通过双窗口筛选的归属按 `tentative` 用灰色标注。两类证据分别记录在 `fit_summary.json` 的 `low_z_measured_background_kalpha_reviews` 中，Ca 的结果也写入 `calcium_analysis.json`。
 
@@ -301,7 +314,7 @@ Ca诊断另有`calcium_analysis.json`及适用时的`calcium_region.png`。其�
 
 - `spectra/<完整谱文件名>/`：各样品完整报告。
 - 根目录`<stem>_elements.png`：简洁元素图；同stem输入使用独立子目录避免覆盖。
-- `relative_areal_density_all.txt`：UTF-8 BOM文本，每个输入严格四行：文件名、支持元素及相对面密度、待定元素、空白行。失败输入也占四行。
+- `relative_areal_density_all.txt` 为 UTF-8 BOM 文本。每个输入占五行，依次为文件名、确定存在的元素、可能存在的元素、报告元素的相对质量面密度比值和空白行。失败输入同样占五行。
 - `density_details.json`：机器可读数值、误差、方法与失败原因。
 - `batch_summary.txt`：每样品一行的摘要。
 - `batch_manifest.json`：输入哈希、参数、进度及逐样品结果。
@@ -315,12 +328,14 @@ q_Area_i = 净主线组面积 A_i / 该组灵敏度合计 S_i
 相对面密度(i/ref) = q_Area_i / q_Area_ref
 ```
 
-双线总面积须除以同一双线的S合计。`q_Fit`是全谱固定分支模板幅度，`q_Area`是局部面积/S，默认比值使用后者。归一化份额只包含合格报告元素，不是样品全元素质量百分比，也不是绝对g/cm²。
+双线总面积使用同一双线的 S 合计。`q_Area` 是局部面积/S，用于默认比值。`q_Fit` 记录全谱固定分支模板幅度。归一化份额以所有通过面积检查的报告元素的 `q_Area` 之和为分母。待定元素的数值以峰归属成立为条件，身份见 `Element_Status`。
 
-对已报告为 `supported` 的元素，常规局部面积检查失败时，程序用全谱校正得到的峰位和峰宽重新拟合。宽窗口得到可分辨的正面积且通过较宽松的显著性门槛时，该面积可用于表观比值。比较窗口和原自由响应拟合的面积差异计入误差。采用这一复测的比值在 `Quality_Flags` 中标为 `fixed_response_wide_window_retry`，具体过程记录在 `quantification_audit.json`。
+常规局部面积检查失败时，程序用全谱校正得到的峰位和峰宽重新拟合。宽窗口得到可分辨的正面积且通过显著性检查时，该面积可用于表观比值。比较窗口和原自由响应拟合的面积差异计入误差。采用这一复测的比值在 `Quality_Flags` 中标为 `fixed_response_wide_window_retry`，具体过程记录在 `quantification_audit.json`。
+
+使用实测空白谱时，已报告且有独立峰位校正的低原子序数待定元素还可在两个受限窗口中复测。窗口内的干扰谱线仍参与拟合，空白缩放在其统计误差范围内变化时，两个窗口都须保留足够的净峰证据。若识别诊断已验证排除某个缺乏独立证据且未被报告的干扰元素这一假设，可在该条件下估计比值。输出记录所排除的元素和模型选择带来的面积差异。
 
 - **“暂不可估计”或空值**：查看`Quantification_Status`及`Measurement_Failure_Reason`；可能由弱主线、不可分重叠、窗口不稳定、背景误差未知或源条件冲突造成。空值不能当0。
-- **指定Fe参考后没有比值**：Fe必须身份支持且定量可用；不可测时不会自动换参考。可核对条件，或不指定参考以自动选择。
+- **参考元素**默认选择同一样品中 `q_Area` 最大的可定量报告元素，确定元素和待定元素均可作为参考。该元素的比值为 1.0。显式指定参考时，以指定元素归一化，并在该元素定量可用时填写比值。
 - **Ag没有作为样品元素报告**：已指定Ag靶时，靶荧光/散射与样品Ag存在来源混淆，不能仅凭这些峰确证样品含Ag。
 - **数值收敛但全谱质量不好**：`fit_status=success`表示数值收敛；`global_model_valid`表示全谱质量；`quantitative_interpretation_valid`表示给定模型下存在可报告比值，三者含义不同。
 - **部分低能道不分析**：对已验证的Amptek正常谱及固件/道映射，优先采用文件记录的硬件TLLD，否则才保守推断。`--no-infer-cutoff`不能把硬件未采集区当真实零计数，原始文件不会改写。

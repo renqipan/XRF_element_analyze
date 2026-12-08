@@ -14,18 +14,22 @@ from xrf_analyzer.pipeline import analyze
 from xrf_analyzer.visualization import make_elements_plot, make_plots
 
 
-def test_compact_summary_excludes_pending_density_and_has_four_lines_with_blank_separator():
-    samples=[{'Spectrum_File':'sample.mca','Fit_Status':'success','Possible_Elements':'Cr,Pm'}]
+def test_compact_summary_includes_pending_density_and_has_five_lines_with_blank_separator():
+    samples=[{'Spectrum_File':'sample.mca','Fit_Status':'success','Supported_Elements':'Fe','Possible_Elements':'Cr,Pm'}]
     records=[{'Spectrum_File':'sample.mca','Element':'Fe','Element_Status':'supported',
               'Relative_to_Reference':1.,'Reference_Element':'Fe'},
              {'Spectrum_File':'sample.mca','Element':'Cr','Element_Status':'tentative',
-              'Relative_to_Reference':999.,'Reference_Element':'Fe'}]
+              'Relative_to_Reference':.25,'Reference_Element':'Fe'},
+             {'Spectrum_File':'sample.mca','Element':'Pm','Element_Status':'ambiguous',
+              'Relative_to_Reference':None,'Reference_Element':'Fe'}]
     lines=format_density_summary(samples,records).splitlines()
-    assert len(lines)==4
-    assert lines[3]==''
-    assert lines[0]=='文件名：sample.mca'
-    assert 'Fe=1' in lines[1] and 'Cr' not in lines[1] and 'Pm' not in lines[1]
-    assert lines[2]=='可能存在的元素：Cr, Pm'
+    assert lines == [
+        '文件名：sample.mca',
+        '确定存在的元素：Fe',
+        '可能存在的元素：Cr, Pm',
+        '报告元素的相对质量面密度比值（Fe=1.0）：Fe=1.0；Cr（待定）=0.25；Pm（待定）=暂不可估计',
+        '',
+    ]
 
 
 def test_elements_image_contains_raw_count_curve_and_black_supported_labels(synthetic,tmp_path,monkeypatch):

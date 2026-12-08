@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import numpy as np
 import pandas as pd
 import pytest
@@ -61,9 +62,14 @@ def test_directory_batch_spaces_case_collisions_and_failure_continuation(synthet
     assert set(valid.Ratio_Status) == {'available'}
     assert 'Possible_Elements' in aggregate.columns
     text=(output/'relative_areal_density_all.txt').read_text(encoding='utf-8-sig')
-    assert len(text.splitlines())==16
-    assert all(line.startswith('文件名：') for line in text.splitlines()[::4])
-    assert all(line=='' for line in text.splitlines()[3::4])
+    lines = text.splitlines()
+    assert len(lines)==20
+    for i, prefix in enumerate(('文件名：', '确定存在的元素：', '可能存在的元素：', '报告元素的相对质量面密度比值')):
+        assert all(line.startswith(prefix) for line in lines[i::5])
+    assert all(line=='' for line in lines[4::5])
+    assert lines.count('确定存在的元素：无法判定') == 1
+    assert lines.count('可能存在的元素：无法判定') == 1
+    assert valid.groupby('Spectrum_File').Relative_to_Reference.max().eq(1.).all()
     assert not list(output.glob('*.spectrum_fit.png'))
 
 
@@ -107,19 +113,22 @@ def test_no_supported_rows_still_records_each_sample(synthetic, tmp_path):
 @pytest.mark.parametrize('target', [None, 'Cu'])
 def test_shell_runs_from_other_directory_and_forwards_options(synthetic, tmp_path, target):
     spectrum, calibration, sensitivity, _, _, _ = synthetic({'Fe': 500.})
-    source = tmp_path/'with spaces'
+    source = tmp_path/'输入 with spaces'
     source.mkdir()
     (source/'a sample.csv').write_bytes(spectrum.read_bytes())
-    output = tmp_path/'batch output'
+    output = tmp_path/'输出 batch'
     config = tmp_path/'config.json'
     config.write_text(json.dumps({'energy_range': [4, 8], 'elements': ['Fe']}))
     env = os.environ.copy()
-    env['PYTHON_BIN'] = str(ROOT/'.venv/bin/python')
-    result = subprocess.run(['bash', str(ROOT/'analyze_all_spectrums.sh'), '--input-dir', str(source),
-                             '--output-dir', str(output), '--calibration', str(calibration),
-                             '--sensitivity', str(sensitivity), '--config', str(config),
+    if target is None and Path(sys.prefix).resolve() == (ROOT/'.venv').resolve():
+        env.pop('PYTHON_BIN', None)
+    else:
+        env['PYTHON_BIN'] = sys.executable
+    result = subprocess.run(['bash', (ROOT/'analyze_all_spectrums.sh').as_posix(), '--input-dir', source.as_posix(),
+                             '--output-dir', output.as_posix(), '--calibration', calibration.as_posix(),
+                             '--sensitivity', sensitivity.as_posix(), '--config', config.as_posix(),
                              '--find_peaks', '[6.4039, 7.058]'] + (['--tube-target', target] if target else []),
-                            cwd=str(tmp_path), env=env, text=True, capture_output=True)
+                            cwd=str(tmp_path), env=env, encoding='utf-8', capture_output=True)
     assert result.returncode == 0, result.stdout+result.stderr
     s = json.loads((output/'spectra/a sample.csv/fit_summary.json').read_text())
     assert s['parameters']['find_peaks'] == [6.4039, 7.058]

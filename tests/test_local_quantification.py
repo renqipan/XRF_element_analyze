@@ -119,10 +119,54 @@ def test_fixed_response_retry_quantifies_supported_peak_using_wide_window(monkey
 def test_exact_unresolved_elemental_interference_is_not_falsely_quantified():
     lines = [LineCandidate(26, 'Fe', 'Kalpha1', 6.4, 8.),
              LineCandidate(27, 'Co', 'Kalpha1', 6.4, 6.)]
-    result = _fit(_case(lines, {'Fe': 500., 'Co': 350.}))
+    result = _fit(_case(lines, {'Fe': 500., 'Co': 350.}, statuses={'Co': 'tentative'},
+                        supplied_q={'Co': 0.}))
     assert result['elements'].q_Area.isna().all()
     assert set(result['elements'].Failure_Reason) == {'primary_area_not_identifiable'}
     assert not np.isfinite(result['covariance']).any()
+
+
+@pytest.mark.parametrize('scenario', ['bounded', 'conditional', 'sensitive_to_blank', 'reported_interferent'])
+def test_measured_background_retry_preserves_overlap_and_requires_stable_blank_separation(monkeypatch, scenario):
+    lines = [LineCandidate(20, 'Ca', 'Kalpha1', 3.6917, 8.),
+             LineCandidate(52, 'Te', 'Lalpha1', 3.7697, 5.)]
+    te_status = 'supported' if scenario == 'reported_interferent' else 'not_supported'
+    case = _case(lines, {'Ca': 100., 'Te': 10.}, statuses={'Ca': 'tentative', 'Te': te_status})
+    cfg = case[-1]
+    cfg._background_counts = np.full_like(case[1], 3.)
+    cfg._background_scale = 1.
+    cfg._background_scale_std = .1
+    review = {'Element': 'Ca', 'Branches': 'Kalpha1', 'DeltaDeviance': 20.,
+              'Unconfirmed_Interferent_Review': {'Tentative_Match': True, 'Excluded_Interferent': 'Te'}
+              if scenario in ('conditional', 'reported_interferent') else None}
+    original_profile = local_quantification._profile
+
+    def profile(target, groups, *args, background_scale=None, extend_interferent_window=True):
+        result = original_profile(target, groups, *args, background_scale=background_scale,
+                                  extend_interferent_window=extend_interferent_window)
+        if target['Element'] != 'Ca' or not result['Success']:
+            return result
+        te_in_model = any(group['Element'] == 'Te' for group in groups)
+        sufficient = not extend_interferent_window and (
+            scenario == 'bounded' or not te_in_model
+            or (scenario == 'sensitive_to_blank' and background_scale in (None, .9)))
+        result['DeltaDeviance'] = 5. if sufficient else 1.
+        return result
+
+    monkeypatch.setattr(local_quantification, '_profile', profile)
+    result = fit_local_quantification(*case, low_z_reviews=[review])
+    calcium = result['elements'].set_index('Element').loc['Ca']
+    attempts = [a for a in result['audit'] if a['Element'] == 'Ca']
+    if scenario in ('bounded', 'conditional'):
+        used = next(a for a in attempts if a['Accepted'])
+        assert calcium.Area_Policy == 'fixed_response_bounded_window_retry'
+        assert used['Excluded_Interferent'] == ('Te' if scenario == 'conditional' else None)
+        assert calcium.q_Area == pytest.approx(calcium.Area_Counts/calcium.Sensitivity_Sum)
+    elif scenario == 'sensitive_to_blank':
+        assert calcium.Failure_Reason == 'primary_area_sensitive_to_background_scale'
+    else:
+        assert pd.isna(calcium.q_Area)
+        assert all(not a['Excluded_Interferent'] for a in attempts)
 
 
 def test_unconfirmed_nuisance_retains_same_shell_strong_anchor():
@@ -133,7 +177,8 @@ def test_unconfirmed_nuisance_retains_same_shell_strong_anchor():
              LineCandidate(61, 'Pm', 'Lgamma1', 6.45, .2)]
     case = _case(lines, {'Fe': 500., 'Pm': 50.}, statuses={'Pm': 'tentative'})
     result = _fit(case)
-    assert result['elements'].Element.tolist() == ['Fe']
+    assert result['elements'].Element.tolist() == ['Fe', 'Pm']
+    assert result['elements'].set_index('Element').loc['Pm', 'Failure_Reason'] == 'no_primary_group_in_measurable_range'
     assert result['elements'].iloc[0].q_Area == pytest.approx(500., rel=.06)
     evidence = result['audit'][0]
     assert evidence['Accepted']
@@ -150,12 +195,52 @@ def test_manual_reference_centers_remain_fixed_during_local_measurement():
     assert result['audit'][0]['Wide']['Local_Shift_keV'] == 0.
 
 
-def test_no_supported_elements_returns_schema_correct_empty_measurement():
+def test_suppressed_pending_element_returns_schema_correct_empty_measurement():
     case = _case([LineCandidate(26, 'Fe', 'Kalpha1', 6.4, 8.)], {'Fe': 500.}, statuses={'Fe': 'tentative'})
+    case[0].candidates['Reportable'] = False
     result = _fit(case)
     assert result['elements'].empty
     assert {'Element', 'q_Area', 'q_Std', 'Quantification_Status'} <= set(result['elements'])
     assert result['covariance'].shape == (0, 0)
+
+
+def test_reported_pending_peak_uses_net_area_even_with_zero_global_fit():
+    lines = [LineCandidate(26, 'Fe', 'Kalpha1', 6.4, 8.),
+             LineCandidate(30, 'Zn', 'Kalpha1', 8.64, 40.)]
+    case = _case(lines, {'Fe': 500., 'Zn': 750.}, statuses={'Zn': 'tentative'}, supplied_q={'Zn': 0.})
+    identification = case[0]
+    identification.candidates['q_Fit'] = identification.fit.q
+    identification.candidates['Quantification_Status'] = ['supported', 'not_estimable']
+    local = _fit(case)
+    density, reference = compute_relative_areal_density(identification, local_quantification=local)
+    zinc = density.set_index('Element').loc['Zn']
+    assert reference['Element'] == 'Zn'
+    assert reference['fraction_denominator_elements'] == ['Fe', 'Zn']
+    assert zinc.Element_Status == 'tentative' and zinc.q_Fit == 0.
+    assert zinc.q_Area == pytest.approx(zinc.Area_Counts/zinc.Sensitivity_Sum)
+    assert zinc.Relative_to_Reference == 1.
+    assert zinc.Fraction_among_Reported_Elements == pytest.approx(.6, rel=.08)
+    assert 'conditional_on_pending_element_identity' in zinc.Quality_Flags
+    assert density.set_index('Element').loc['Fe', 'Relative_to_Reference'] == pytest.approx(2/3, rel=.08)
+    assert density.Quality_Flags.str.contains('conditional_on_pending_reference_identity').all()
+    density, reference = compute_relative_areal_density(identification, 'Fe', local)
+    assert reference['Element'] == 'Fe'
+    assert density.set_index('Element').loc['Zn', 'Relative_to_Reference'] == pytest.approx(1.5, rel=.08)
+
+
+def test_global_template_uses_largest_scale_as_auto_reference():
+    lines = [LineCandidate(26, 'Fe', 'Kalpha1', 6.4, 8.),
+             LineCandidate(30, 'Zn', 'Kalpha1', 8.64, 40.)]
+    identification, *_ = _case(lines, {'Fe': 500., 'Zn': 750.})
+    identification.fit.success = True
+    identification.candidates['q_Fit'] = identification.fit.q
+    identification.candidates['q_Std'] = [5., 50.]
+    identification.candidates['Quantification_Status'] = 'supported'
+    identification.candidates['Upper95_q'] = np.nan
+    identification.qcov = np.diag(identification.candidates.q_Std**2)
+    density, reference = compute_relative_areal_density(identification)
+    assert reference['Element'] == 'Zn'
+    assert density.Relative_to_Reference.tolist() == pytest.approx([2/3, 1.])
 
 
 def test_fit_arrays_are_reviewable_and_add_up_to_total_model():

@@ -6,18 +6,19 @@ unknown excitation/absorption corrections. Local count covariance is propagated
 with per-channel influence functions, including overlapping measurement windows.
 """
 from copy import copy
+from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
 from types import SimpleNamespace
 from scipy.optimize import minimize, nnls
 from scipy.special import xlogy
+from .config import AnalysisConfig
+from .candidate_reporting import PRIMARY, pending_for_reporting
 from .element_prior import supported_for_reporting
+from .low_z import SAMPLE_BLANK_MIN_DELTA_DEVIANCE
 from .response import (sigma_kev, FWHM_FACTOR, line_model_center,
                        response_with_derivatives)
-
-
-PRIMARY_BRANCHES = {'Kalpha1', 'Kalpha2', 'Lalpha1', 'Lalpha2', 'Malpha1'}
 
 
 def _initial_shell(line):
@@ -66,16 +67,18 @@ def _tie_unconfirmed_nuisance(groups, allowed=None):
     return result
 
 
-def _groups(identification, config, edges):
+def _groups(identification, config, edges, extra_lines=()):
     fit = identification.fit
     confirmed = set(identification.candidates.loc[identification.candidates.Status == 'supported', 'Element'])
     groups = []
-    for symbol in fit.symbols:
-        entries = []
-        for line in identification.fit_lines:
-            if line.symbol == symbol:
-                entries.append((line, line.sensitivity_cm2_g,
-                                fit.q[fit.symbols.index(symbol)]*line.sensitivity_cm2_g))
+    global_q = dict(zip(fit.symbols, fit.q))
+    quantitative = {(line.symbol, line.branch): line for line in identification.fit_lines}
+    for line in extra_lines:
+        quantitative.setdefault((line.symbol, line.branch), line)
+    symbols = dict.fromkeys([*fit.symbols, *(line.symbol for line in extra_lines)])
+    for symbol in symbols:
+        entries = [(line, line.sensitivity_cm2_g, global_q.get(symbol, 0.)*line.sensitivity_cm2_g)
+                   for line in quantitative.values() if line.symbol == symbol]
         for shell in {l.parent_shell for l in fit.auxiliary_lines if l.symbol == symbol}:
             auxiliary = [l for l in fit.auxiliary_lines if l.symbol == symbol and l.parent_shell == shell]
             rate = sum(l.relative_rate for l in auxiliary)
@@ -108,7 +111,7 @@ def _groups(identification, config, edges):
             group['centers'] = np.asarray(group['centers'])
             group['sigmas'] = np.asarray(group['sigmas'])
             group['center'] = float(group['weights']@group['centers'])
-            group['primary'] = not group['auxiliary'] and any(l.branch in PRIMARY_BRANCHES for l in group['lines'])
+            group['primary'] = not group['auxiliary'] and any(l.branch in PRIMARY for l in group['lines'])
             # An established element does not establish an independent area
             # for every line of an unknown-population auxiliary shell. Preserve
             # its known within-shell radiative ratios in local nuisance fits.
@@ -122,7 +125,7 @@ def _groups(identification, config, edges):
     # distant beta/gamma groups independent of the primary measurement.
     merged, primary = [], {}
     for group in groups:
-        alpha_families = {l.branch[0]+'alpha' for l in group['lines'] if l.branch in PRIMARY_BRANCHES}
+        alpha_families = {l.branch[0]+'alpha' for l in group['lines'] if l.branch in PRIMARY}
         if not group['primary'] or len(alpha_families) != 1:
             merged.append(group)
             continue
@@ -162,7 +165,8 @@ def _groups(identification, config, edges):
     return merged
 
 
-def _profile(target, groups, counts, energy, edges, config, radius, background_scale=None):
+def _profile(target, groups, counts, energy, edges, config, radius, background_scale=None,
+             *, extend_interferent_window=True):
     low = np.min(target['centers']-radius*target['sigmas'])
     high = np.max(target['centers']+radius*target['sigmas'])
     audit = {'Background_Window_Sigmas': radius, 'Success': False}
@@ -180,6 +184,7 @@ def _profile(target, groups, counts, energy, edges, config, radius, background_s
             fraction = float((response_with_derivatives(local_edges, group['centers'], group['sigmas'])[0]
                               @group['weights']).sum())
             if ((group.get('instrument', False) and fraction >= 1e-4) or
+                    (group.get('reported_pending_primary', False) and fraction >= .5) or
                     group['expected']*fraction >= max(2., .001*max(target['expected'], 1.))):
                 selected.append(group)
         return selected
@@ -188,8 +193,8 @@ def _profile(target, groups, counts, energy, edges, config, radius, background_s
                      if not g['confirmed'] for l in g['lines']}
     expansions = []
     original_low, original_high = low, high
-    for key in anchored_keys:
-        options = [g for g in groups if not g['confirmed'] and g['Element'] == key[0]
+    for key in anchored_keys if extend_interferent_window else ():
+        options = [g for g in groups if g is not target and not g['confirmed'] and g['Element'] == key[0]
                    and g['auxiliary'] == key[1] and any(_initial_shell(l) == key[2] for l in g['lines'])]
         anchor = max(options, key=lambda g: g['expected'])
         anchor_low = float(np.min(anchor['centers']-2*anchor['sigmas']))
@@ -220,7 +225,7 @@ def _profile(target, groups, counts, energy, edges, config, radius, background_s
     # Retain all same-shell transitions in a selected nuisance template, even
     # when some individual branches are weak or outside this window.
     expanded = [g for g in nuisance if g['confirmed']]
-    expanded += [g for g in groups if not g['confirmed'] and any(
+    expanded += [g for g in groups if g is not target and not g['confirmed'] and any(
         (g['Element'], g['auxiliary'], _initial_shell(l)) in keys for l in g['lines'])]
     nearby = [target]+_tie_unconfirmed_nuisance(expanded, keys)
     ng = len(nearby)
@@ -342,29 +347,71 @@ def _profile(target, groups, counts, energy, edges, config, radius, background_s
     return audit
 
 
-def _primary_attempts(options, groups, counts, energy, edges, config):
+@dataclass
+class _AreaAttempt:
+    group: dict
+    groups: list
+    config: AnalysisConfig
+    narrow: dict
+    wide: dict
+    policy: str
+    comparison_fits: tuple = ()
+    excluded_interferent: str = None
+
+    @property
+    def bounded(self):
+        return self.policy == 'fixed_response_bounded_window_retry'
+
+
+def _primary_attempts(options, groups, counts, energy, edges, config, *, review=None, excluded_interferent=None):
     original = []
     for group in options:
-        narrow, wide = (_profile(group, groups, counts, energy, edges, config, radius) for radius in (4., 6.))
-        original.append((group, narrow, wide))
-        yield group, config, narrow, wide, None
+        narrow_radius = 4.
+        if group.get('reported_pending_primary'):
+            # A four-sigma interval can contain fewer than nine channels on coarse MCA grids.
+            narrow_radius = max(narrow_radius, 4.5*np.median(np.diff(edges))/max(group['sigmas']))
+        radii = (narrow_radius, max(6., narrow_radius+1.))
+        narrow, wide = (_profile(group, groups, counts, energy, edges, config, radius) for radius in radii)
+        original.append((group, narrow, wide, radii))
+        yield _AreaAttempt(group, groups, config, narrow, wide, 'standard_dual_window')
 
     fixed = copy(config)
     fixed.fit_response = False
-    for group, narrow, original_wide in original:
+    for group, narrow, original_wide, radii in original:
         if config.fit_response and config.find_peaks is None:
-            narrow, wide = (_profile(group, groups, counts, energy, edges, fixed, radius) for radius in (4., 6.))
+            narrow, wide = (_profile(group, groups, counts, energy, edges, fixed, radius) for radius in radii)
         else:
             wide = original_wide.copy()
         if not narrow['Success'] and wide['Success']:
-            narrow = _profile(group, groups, counts, energy, edges, fixed, 8.)
-        yield group, fixed, narrow, wide, original_wide
+            narrow = _profile(group, groups, counts, energy, edges, fixed, radii[1]+2.)
+        yield _AreaAttempt(group, groups, fixed, narrow, wide, 'fixed_response_wide_window_retry', (original_wide,))
+
+    if not review or review['DeltaDeviance'] is None or review['DeltaDeviance'] < config.possible_min_delta_deviance:
+        return
+    reviewed_branches = set(review['Branches'].split('+'))
+    for group, _, original_wide, radii in original:
+        if not reviewed_branches.issubset(group['Branches'].split('+')):
+            continue
+        # Weak neighbouring templates can extend both windows into the same
+        # poorly modelled region. Keep the overlapping nuisance lines in the
+        # fit but use distinct, predetermined windows around the measured peak.
+        radii = (radii[1], radii[1]+1.)
+        comparisons = (original_wide,)
+        exclusions = (None, excluded_interferent) if excluded_interferent else (None,)
+        for excluded in exclusions:
+            local_groups = [g for g in groups if g['Element'] != excluded] if excluded else groups
+            narrow, wide = (_profile(group, local_groups, counts, energy, edges, fixed, radius,
+                                     extend_interferent_window=False) for radius in radii)
+            yield _AreaAttempt(group, local_groups, fixed, narrow, wide, 'fixed_response_bounded_window_retry',
+                               comparisons, excluded)
+            comparisons += (wide,)
 
 
-def fit_local_quantification(identification, counts, energy, edges, config):
-    """Return primary-line A/S estimates and covariance for reportable supported identities.
+def fit_local_quantification(identification, counts, energy, edges, config, *, lines=(), regional_matches=(),
+                             low_z_reviews=()):
+    """Return primary-line A/S estimates and covariance for reported identities.
 
-    ``elements`` has one row per reportable supported fitted identity. Valid rows have
+    ``elements`` has one row per reported identity. Valid rows have
     Quantification_Status=local_area_estimate; rejected rows retain the reason.
     Covariance arrays use the DataFrame row order; invalid rows/columns are NaN.
     ``audit`` contains only JSON-serializable local-fit evidence.
@@ -382,30 +429,65 @@ def fit_local_quantification(identification, counts, energy, edges, config):
         scale_status='provided_scale_standard_error' if alpha_std is not None else 'not_estimable'
     unresolved_scale=has_measured and (alpha_std is None or scale_status not in (
         'fisher_interior','fixed_parameter','provided_scale_standard_error'))
-    groups = _groups(identification, config, edges)
     candidates = identification.candidates
-    supported = candidates.loc[supported_for_reporting(candidates) &
-                               candidates.Element.isin(identification.fit.symbols)]
+    pending = pending_for_reporting(candidates)
+    reported = candidates.loc[supported_for_reporting(candidates) | pending]
+    reported_symbols = set(reported.Element)
+    pending_symbols = set(candidates.loc[pending, 'Element'])
+    low_z_by_element = {review['Element']: review for review in low_z_reviews}
+    regional = {match['Element']: match for match in regional_matches}
+    regional_branches = {symbol: set(match['Branches'].split('+')) for symbol, match in regional.items()}
+    groups = _groups(identification, config, edges, [
+        line for line in lines if line.branch in regional_branches.get(line.symbol, ())])
+    observed_primary = {}
+    pairs = getattr(identification, 'pairings', None)
+    if pairs is not None:
+        primary_pairs = pairs.loc[(pairs.Group_Affinity > 0) & pairs.Branch.isin(PRIMARY)]
+        strong = primary_pairs.Group_Affinity >= .5
+        has_strong = primary_pairs.Element.isin(primary_pairs.loc[strong, 'Element'])
+        observed_primary = primary_pairs.loc[strong | ~has_strong].groupby('Element').Branch.agg(set).to_dict()
+    for group in groups:
+        if group['primary'] and group['Element'] in pending_symbols:
+            observed = regional_branches.get(group['Element'])
+            branches = set(group['Branches'].split('+'))
+            group['reported_pending_primary'] = (observed.issubset(branches) if observed else
+                bool(branches & observed_primary.get(group['Element'], branches)))
     records, audit, chosen = [], [], []
-    for candidate in supported.itertuples(index=False):
-        row = {'Element': candidate.Element, 'Z': candidate.Z, 'q_Area': np.nan, 'q_Std': np.nan,
+    for candidate in reported.itertuples(index=False):
+        row = {'Element': candidate.Element, 'Z': candidate.Z, 'Element_Status': candidate.Status,
+               'q_Area': np.nan, 'q_Std': np.nan,
                'q_Stat_Std': np.nan, 'Quantification_Status': 'local_area_not_estimable',
                'Failure_Reason': 'no_primary_group_in_measurable_range',
                'Notes': 'Conditional on supplied common-scale S; local Gaussian/background and candidate set; S/absorption systematics excluded'}
         options = [g for g in groups if g['Element'] == candidate.Element and g['primary']
                    and energy[0] < g['center'] < energy[-1]]
+        match = regional.get(candidate.Element)
+        review = low_z_by_element.get(candidate.Element) if candidate.Element in pending_symbols else None
+        alternative = review.get('Unconfirmed_Interferent_Review') if review else None
+        excluded_interferent = None
+        if alternative and alternative['Tentative_Match'] and alternative['Excluded_Interferent'] not in reported_symbols:
+            excluded_interferent = alternative['Excluded_Interferent']
+        if candidate.Element in pending_symbols:
+            options = [g for g in options if g.get('reported_pending_primary')]
+        threshold = config.tentative_delta_deviance
+        if match and 'Sample_Blank_DeltaDeviance' in match:
+            threshold = SAMPLE_BLANK_MIN_DELTA_DEVIANCE
         # Select using observed support/available sensitivity, not the best
         # realized q, so selection cannot cherry-pick an upward noisy branch.
         options.sort(key=lambda g: g['S'], reverse=True)
         successful = None
-        for group, profile_config, narrow, wide, original_wide in _primary_attempts(
-                options, groups, counts, energy, edges, config):
-            retry = original_wide is not None
+        for attempt in _primary_attempts(options, groups, counts, energy, edges, config, review=review,
+                                         excluded_interferent=excluded_interferent):
+            group, narrow, wide = attempt.group, attempt.narrow, attempt.wide
+            wide_only = attempt.policy == 'fixed_response_wide_window_retry'
+            evidence_threshold = (SAMPLE_BLANK_MIN_DELTA_DEVIANCE if attempt.bounded else threshold
+                                  if wide_only or candidate.Element in pending_symbols else 9.)
             item = {'Element': candidate.Element, 'Branches': group['Branches'],
                     'Primary_Group_Policy': group.get('Primary_Group_Policy', 'unresolved_primary_group'),
-                    'Area_Policy': 'fixed_response_wide_window_retry' if retry else 'standard_dual_window',
+                    'Area_Policy': attempt.policy, 'Excluded_Interferent': attempt.excluded_interferent,
+                    'Evidence_Threshold_DeltaDeviance': evidence_threshold,
                     'Sensitivity_Sum': group['S'],
-                    ('Comparison' if retry else 'Narrow'): {k:v for k,v in narrow.items() if not k.startswith('_')},
+                    ('Comparison' if wide_only else 'Narrow'): {k:v for k,v in narrow.items() if not k.startswith('_')},
                     'Wide': {k:v for k,v in wide.items() if not k.startswith('_')}}
             audit.append(item)
             if not narrow['Success'] or not wide['Success']:
@@ -415,29 +497,34 @@ def fit_local_quantification(identification, counts, energy, edges, config):
             fraction = min(narrow['Area_Fraction_in_Window'], wide['Area_Fraction_in_Window'])
             difference = abs(narrow['q_Area']-wide['q_Area'])
             relative_difference = difference/max(wide['q_Area'], 1e-20)
-            # Identity has already been supported. On retry, use the comparison
-            # window for sensitivity to the continuum rather than a second veto.
-            detectable = (wide['DeltaDeviance'] >= config.tentative_delta_deviance if retry
-                          else min(narrow['DeltaDeviance'], wide['DeltaDeviance']) >= 9.)
+            evidence = wide['DeltaDeviance'] if wide_only else min(narrow['DeltaDeviance'], wide['DeltaDeviance'])
             identifiable = all(np.isfinite(wide[key]) and wide[key] > 0. for key in ('q_Area', 'q_Fisher_Std'))
-            if fraction < .85 or not identifiable or not detectable or (not retry and relative_difference > .5):
+            bad_shape = attempt.bounded and (max(narrow['Deviance_per_dof'], wide['Deviance_per_dof'])
+                > config.max_deviance_per_dof or np.array_equal(narrow['_indices'], wide['_indices']))
+            if fraction < .85 or not identifiable or evidence < evidence_threshold or bad_shape or (not wide_only and relative_difference > .5):
                 row['Failure_Reason'] = ('primary_area_truncated' if fraction < .85 else
                     'primary_area_not_identifiable' if not identifiable else
-                    'primary_area_not_detectable' if not detectable else 'background_window_unstable')
-                item['Accepted'] = False
+                    'primary_area_not_detectable' if evidence < evidence_threshold else
+                    'bounded_windows_not_independently_usable' if bad_shape else 'background_window_unstable')
+                item.update(Accepted=False, Failure=row['Failure_Reason'])
                 continue
             phi = max(1., narrow['Deviance_per_dof'], wide['Deviance_per_dof'])
-            systematic_q = difference
-            if retry and original_wide['Success'] and original_wide['Area_Fraction_in_Window'] >= .85:
-                response_difference = abs(original_wide['q_Area']-wide['q_Area'])
-                systematic_q = max(difference, response_difference)
-                item['Fixed_Response_Area_Difference_q'] = response_difference
+            model_differences = [abs(other['q_Area']-wide['q_Area']) for other in attempt.comparison_fits
+                                 if other['Success'] and other['Area_Fraction_in_Window'] >= .85]
+            systematic_q = max([difference, *model_differences])
+            if model_differences:
+                name = 'Response_Or_Interference_Area_Difference_q' if attempt.bounded else 'Fixed_Response_Area_Difference_q'
+                item[name] = max(model_differences)
             scale_sensitivity=0.
             if has_measured and alpha_std is not None and alpha_std>0:
                 step=max(alpha_std,1e-4*max(alpha,1.))
                 low_scale=max(0.,alpha-step);high_scale=alpha+step
-                low_fit=_profile(group,groups,counts,energy,edges,profile_config,6.,background_scale=low_scale)
-                high_fit=_profile(group,groups,counts,energy,edges,profile_config,6.,background_scale=high_scale)
+                def fit_at_scale(window, scale):
+                    return _profile(group, attempt.groups, counts, energy, edges, attempt.config,
+                                    window['Background_Window_Sigmas'], background_scale=scale,
+                                    extend_interferent_window=not attempt.bounded)
+
+                low_fit, high_fit = (fit_at_scale(wide, scale) for scale in (low_scale, high_scale))
                 item['Scale_Sensitivity']={'Method':'refit_local_parameters_at_global_scale_plus_minus_sigma',
                     'Low_Scale':low_scale,'High_Scale':high_scale,'Low_Fit_Success':low_fit['Success'],
                     'High_Fit_Success':high_fit['Success']}
@@ -445,6 +532,15 @@ def fit_local_quantification(identification, counts, energy, edges, config):
                     row['Failure_Reason']='background_scale_sensitivity_not_estimable'
                     item['Accepted']=False
                     continue
+                if attempt.bounded:
+                    deltas = {'Wide_Low': low_fit.get('DeltaDeviance'), 'Wide_High': high_fit.get('DeltaDeviance'),
+                              'Narrow_Low': fit_at_scale(narrow, low_scale).get('DeltaDeviance'),
+                              'Narrow_High': fit_at_scale(narrow, high_scale).get('DeltaDeviance')}
+                    item['Scale_Sensitivity']['DeltaDeviance_At_Scale_Extremes'] = deltas
+                    if any(delta is None or delta < evidence_threshold for delta in deltas.values()):
+                        row['Failure_Reason'] = 'primary_area_sensitive_to_background_scale'
+                        item.update(Accepted=False, Failure=row['Failure_Reason'])
+                        continue
                 scale_sensitivity=(high_fit['q_Area']-low_fit['q_Area'])/(high_scale-low_scale)
                 item['Scale_Sensitivity'].update(q_At_Low_Scale=low_fit['q_Area'],q_At_High_Scale=high_fit['q_Area'],
                                                 dq_dScale=scale_sensitivity)
@@ -455,9 +551,15 @@ def fit_local_quantification(identification, counts, energy, edges, config):
                        Window_Systematic_q=difference, Area_Systematic_q=systematic_q, Local_Overdispersion=phi,
                        Local_Response_At_Boundary=wide['Response_At_Boundary'],
                        Method='local_primary_area_over_common_scale_sensitivity')
-            if retry:
+            if wide_only:
                 row['Area_Policy'] = item['Area_Policy']
                 row['Notes'] += '; wide-window estimate with fixed calibrated response; area stability included in uncertainty'
+            if attempt.bounded:
+                row['Area_Policy'] = item['Area_Policy']
+                row['Notes'] += '; fixed calibrated response in two bounded windows against the measured blank'
+                if attempt.excluded_interferent:
+                    row['Excluded_Interferent'] = attempt.excluded_interferent
+                    row['Notes'] += '; conditional on excluding unconfirmed '+attempt.excluded_interferent
             if has_measured:
                 row.update(Measured_Background_Scale=alpha,Measured_Background_Scale_Std=alpha_std,
                            dq_dBackground_Scale=scale_sensitivity,
@@ -478,7 +580,7 @@ def fit_local_quantification(identification, counts, energy, edges, config):
         records.append(row)
         chosen.append(successful)
     frame = pd.DataFrame(records, columns=None if records else [
-        'Element', 'Z', 'q_Area', 'q_Std', 'q_Stat_Std', 'Quantification_Status',
+        'Element', 'Z', 'Element_Status', 'q_Area', 'q_Std', 'q_Stat_Std', 'Quantification_Status',
         'Failure_Reason', 'Notes', 'Selected_Branches', 'Area_Counts', 'Sensitivity_Sum'])
     n = len(records)
     influence = np.zeros((n, len(counts)))

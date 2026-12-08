@@ -28,10 +28,14 @@ def main(root):
     detail=json.loads((out/'density_details.json').read_text())
     aggregate=pd.DataFrame(detail['records'],columns=detail['columns'])
     from xrf_analyzer.batch import format_density_summary
-    expected=format_density_summary(manifest['samples'],detail['records'])
-    assert (out/'relative_areal_density_all.txt').read_text(encoding='utf-8-sig')==expected
-    assert len(expected.splitlines())==4*len(samples)
-    assert all(line=='' for line in expected.splitlines()[3::4])
+    actual = (out/'relative_areal_density_all.txt').read_text(encoding='utf-8-sig')
+    five_line_format = 'four content lines' in manifest.get('text_format', '')
+    block_size = 5 if five_line_format else 4
+    if five_line_format:
+        assert actual == format_density_summary(manifest['samples'], detail['records'])
+    lines = actual.splitlines()
+    assert len(lines) == block_size*len(samples)
+    assert all(line=='' for line in lines[block_size-1::block_size])
     errors, records = [], []
     for _, sample in samples.iterrows():
         name = sample.Spectrum_File
@@ -82,7 +86,10 @@ def main(root):
                     check(not possible & symbols, 'Unconfirmed element was reported under '+parameter)
                 if setting is False:
                     check(not symbols, 'Disabled element was included as a candidate under '+parameter)
-        check(set(density.Element)==supported, 'Density table contains non-supported/missing supported elements')
+        includes_pending = summary.get('candidate_reporting', {}).get('reported_pending_elements_included_in_quantification')
+        expected_elements = supported | possible if includes_pending else supported
+        check(set(density.Element)==expected_elements, 'Density table disagrees with reported elements')
+        check(set(sample_rows.Element.dropna())==expected_elements, 'Aggregate disagrees with reported elements')
         check(set(filter(None,sample.Supported_Elements.split(',')))==supported,
               'Supported elements in sample TXT do not match candidate statuses')
         check(set(filter(None,sample.Possible_Elements.split(',')))==possible,
@@ -90,17 +97,28 @@ def main(root):
         numeric = density.loc[density.Relative_to_Reference.notna()]
         check(numeric.Quantification_Status.eq('supported').all(), 'Invalid quantitative status has numeric ratio')
         check((numeric.Relative_to_Reference>0).all(), 'Reported numeric ratio is nonpositive')
-        check(not set(numeric.Element)&possible, 'Pending element participates in reported ratios')
+        if includes_pending:
+            check(numeric.loc[numeric.Element.isin(possible), 'Quality_Flags']
+                  .str.contains('conditional_on_pending_element_identity').all(),
+                  'Pending ratio lacks a conditional identity flag')
+        else:
+            check(not set(numeric.Element)&possible, 'Legacy density contains a pending ratio')
         if summary.get('quantification_method')=='local-peaks' and len(numeric):
             check(np.allclose(numeric.q_Area,numeric.Area_Counts/numeric.Sensitivity_Sum,
                               rtol=1e-10,atol=1e-12),'Primary-area density does not equal A/S')
             check(numeric.Quantification_Method.eq('local-peaks').all(),'Numeric ratios have the wrong measurement method')
+            reference = summary['reference']['Element']
+            denoms = numeric.loc[numeric.Element.eq(reference), 'q_Area']
+            check(len(denoms)==1 and np.allclose(numeric.Relative_to_Reference, numeric.q_Area/denoms.iloc[0]),
+                  'Numeric ratios do not match measured areas over the reference')
             local_fit=pd.read_csv(destination/'quantification_fit.csv')
             check(np.allclose(local_fit.model_counts,local_fit.background_counts+local_fit.primary_counts+local_fit.nuisance_counts,
                               rtol=1e-10,atol=1e-9),'Local model components do not sum to total')
             check(np.isfinite(local_fit.to_numpy()[:,1:].astype(float)).all(),'Nonfinite local measurement model')
         if len(numeric):
             check(np.isclose(numeric.Fraction_among_Reported_Elements.sum(),1.), 'Reported fractions do not sum to 1')
+            if five_line_format and summary['parameters'].get('reference_element') is None:
+                check(numeric.Relative_to_Reference.max()==1., 'Largest automatic ratio is not 1.0')
         if not summary['quantitative_interpretation_valid']:
             check(density.Relative_to_Reference.isna().all(), 'Invalid quantitative sample has numeric ratios')
         for _, row in density.iterrows():

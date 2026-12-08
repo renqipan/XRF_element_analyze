@@ -107,7 +107,7 @@ def test_duplicate_sensitivity(tmp_path):
 
 def test_real_mca_structure_and_header_encoding():
     root = Path(__file__).resolve().parents[1]
-    s = load_spectrum(root/'SDD_Spectrum/shafa_50kv_20uA.mca')
+    s = load_spectrum(root/'XRF_SDD/shafa_50kv_20uA.mca')
     assert len(s.counts) == 1024 and s.live_time_s == 30
     assert s.metadata['format'] == 'Amptek_PMCA_ASCII'
     assert len(s.metadata['embedded_calibration_points']) == 2

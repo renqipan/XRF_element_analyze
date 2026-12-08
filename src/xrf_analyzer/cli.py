@@ -41,14 +41,14 @@ def build_parser():
                    metavar='True|False', default=argparse.SUPPRESS,
                    help='Include group 18 and Re as candidates when True and report only supported identities (default: False)')
     p.add_argument('--possible-min-delta-deviance', type=float, default=argparse.SUPPRESS,
-                   help='Possible-element reporting evidence floor (default 9); requires an observed principal peak; 0 restores the unfiltered pending list; supported identities and density unchanged')
+                   help='Evidence floor for reporting and quantifying possible elements (default 9); requires an observed principal peak; 0 disables this reporting filter')
     p.add_argument('--prior-tie-margin', type=float, default=argparse.SUPPRESS)
     p.add_argument('--energy-range', nargs=2, type=float, default=argparse.SUPPRESS)
     p.add_argument('--elements', default=argparse.SUPPRESS, help='Comma-separated canonical symbols')
     p.add_argument('--exclude-elements', default=argparse.SUPPRESS)
     p.add_argument('--reference-element', default=argparse.SUPPRESS)
     p.add_argument('--quantification-method', choices=['local-peaks','global-template'],
-                   default=argparse.SUPPRESS, help='Primary peak area / sensitivity (default) or strict global fixed-branch templates')
+                   default=argparse.SUPPRESS, help='Primary peak area / sensitivity (default, also used whenever pending elements are reported) or strict global fixed-branch templates')
     p.add_argument('--tube-target', default=argparse.SUPPRESS,
                    help='X-ray tube anode element symbol (default Ag; e.g. Cu, Mo); overrides JSON')
     p.add_argument('--tube-voltage-kv', type=float, default=argparse.SUPPRESS)

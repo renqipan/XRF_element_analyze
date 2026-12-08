@@ -18,8 +18,8 @@ from .baseline import snip_background
 from .peak_detection import detect_peaks
 from .manual_peaks import fit_requested_peaks
 from .element_prior import (LANTHANIDE_Z, NOBLE_GAS_REPORTING_Z, apply_reporting_policy, classification_table,
-                            element_class, supported_for_reporting)
-from .candidate_reporting import PENDING, filter_possible_candidates, review_high_energy_kalpha
+                            element_class)
+from .candidate_reporting import filter_possible_candidates, pending_for_reporting, review_high_energy_kalpha
 from .low_z import review_measured_background_kalpha
 from .element_identification import identify_elements
 from .fit_model import fit_spectrum
@@ -212,6 +212,7 @@ def analyze(spectrum, calibration, sensitivity, output_dir=None, config=None, ba
                                                             regional_matches)
     reportable = set(identification.candidates.loc[identification.candidates.Reportable, 'Element'])
     regional_matches = [match for match in regional_matches if match['Element'] in reportable]
+    needs_confirmation = identification.candidates.loc[pending_for_reporting(identification.candidates), 'Element'].tolist()
     bootstrap_info = {'requested': config.bootstrap, 'successful': 0, 'method': None}
     if config.bootstrap and fit.success and fit.symbols:
         rng = np.random.default_rng(config.seed)
@@ -248,9 +249,15 @@ def analyze(spectrum, calibration, sensitivity, output_dir=None, config=None, ba
         identification.candidates.loc[idx, 'ConfidenceNotes'] += '; severe_global_model_mismatch: joint-template q is diagnostic only'
         warnings.append('Severe global model mismatch: joint-template q is diagnostic; independently measured primary peak areas are evaluated separately')
     local_quantification=None
-    if config.quantification_method=='local-peaks' and fit.success:
+    quantification_method = config.quantification_method
+    if needs_confirmation and quantification_method == 'global-template':
+        quantification_method = 'local-peaks'
+        warnings.append('Reported pending elements require primary peak areas; using local-peaks for all reported elements')
+    if quantification_method=='local-peaks' and fit.success:
         from .local_quantification import fit_local_quantification
-        local_quantification=fit_local_quantification(identification,counts,energy,edges,fit_config)
+        local_quantification=fit_local_quantification(identification,counts,energy,edges,fit_config,
+                                                       lines=lines,regional_matches=regional_matches,
+                                                       low_z_reviews=low_z_reviews)
         local_lookup=local_quantification['elements'].set_index('Element')
         for symbol, status in local_lookup.Quantification_Status.items():
             if status=='local_area_estimate':status='supported'
@@ -284,8 +291,9 @@ def analyze(spectrum, calibration, sensitivity, output_dir=None, config=None, ba
         density['Quality_Flags'] += '; excitation_mismatch_ratios_withheld'
         density['Quantification_Status']='excitation_mismatch'
         density['Global_Quantification_Status']='excitation_mismatch'
-        identification.candidates.loc[identification.candidates.Status=='supported','Quantification_Status']='excitation_mismatch'
-        identification.candidates.loc[identification.candidates.Status=='supported','Global_Quantification_Status']='excitation_mismatch'
+        reported_rows = identification.candidates.Element.isin(density.Element)
+        identification.candidates.loc[reported_rows,'Quantification_Status']='excitation_mismatch'
+        identification.candidates.loc[reported_rows,'Global_Quantification_Status']='excitation_mismatch'
         reference_info = {'Element': None, 'selection_rule': 'excitation_mismatch_ratios_withheld', 'fraction_denominator_elements': []}
     accepted_symbols = set(identification.candidates.loc[identification.candidates.Status.isin(['supported', 'tentative']), 'Element'])
     accepted_symbols -= {match['Element'] for match in regional_matches if match['Regional_Only']}
@@ -310,11 +318,8 @@ def analyze(spectrum, calibration, sensitivity, output_dir=None, config=None, ba
         warnings.append('Zero-count spectrum: no elemental detections or quantitative ratios')
     if not (density.Quantification_Status == 'supported').any():
         warnings.append('No quantitatively valid elements; fraction denominator is empty; see separate identification statuses')
-    candidates = identification.candidates
-    needs_confirmation = candidates.loc[candidates.Status.isin(PENDING) & candidates.Reportable
-                                       & (candidates.q_Fit.notna() | candidates.Element.isin(regional_symbols)), 'Element'].tolist()
     if needs_confirmation:
-        warnings.append('需要进一步确定（待定）的元素: '+', '.join(needs_confirmation)+'；不参与相对面密度计算')
+        warnings.append('需要进一步确定（待定）的元素: '+', '.join(needs_confirmation)+'；其比值以候选身份成立为条件')
     versions = {}
     for package in ('numpy', 'scipy', 'pandas', 'matplotlib', 'xraylib', 'xrf-spectrum-analyzer'):
         try:
@@ -333,14 +338,14 @@ def analyze(spectrum, calibration, sensitivity, output_dir=None, config=None, ba
                    global_model_valid=bool(fit.success and not severe_mismatch),
                    local_quantification_valid=bool(local_quantification is not None and not source_mismatch and reference_info['fraction_denominator_elements']),
                    normalized_fractions_available=bool(density.Fraction_among_Reported_Elements.notna().any()),
-                   quantification_method=config.quantification_method,
+                   quantification_method=quantification_method,
                    input_files=files, dependency_versions=versions, parameters=config.to_dict(),
                    candidate_reporting={'possible_min_delta_deviance':config.possible_min_delta_deviance,
                        'requires_observed_principal_peak':bool(config.possible_min_delta_deviance),
                        'evidence_is_conditional_not_a_probability':True,
                        'suppressed_weak_candidates':identification.candidates.loc[
                            identification.candidates.Reporting_Reason.str.startswith('possible_requires'), 'Element'].tolist(),
-                       'supported_statuses_and_quantification_unchanged':True},
+                       'reported_pending_elements_included_in_quantification':True},
                    effective_parameters={'background_method': 'snip', 'snip_iterations': iterations, 'delta_E_bound_keV': identification.alignment['effective_fit_delta_bound_keV'],
                                          'excitation_tube_voltage_kV': excitation_voltage,
                                          'excitation_voltage_source': ('configuration' if config.tube_voltage_kv is not None else
@@ -359,7 +364,7 @@ def analyze(spectrum, calibration, sensitivity, output_dir=None, config=None, ba
                            identification.candidates.Z.isin(NOBLE_GAS_REPORTING_Z) & ~identification.candidates.Reportable & identification.candidates.Status.ne('not_supported') & identification.candidates.q_Fit.notna(), 'Element'].tolist(),
                        'reporting_policy_does_not_modify_fit_or_establish_absence':True},
                    elements_need_confirmation=needs_confirmation,
-                   excluded_from_density=identification.candidates.loc[~supported_for_reporting(identification.candidates),'Element'].tolist(),
+                   excluded_from_density=identification.candidates.loc[~identification.candidates.Element.isin(density.Element),'Element'].tolist(),
                    local_branch_evidence=identification.branch_evidence,
                    high_energy_kalpha_evidence=[match for match in high_energy_matches if match['Element'] in reportable],
                    low_z_measured_background_kalpha_reviews=low_z_reviews,

@@ -14,15 +14,17 @@ def test_shafa_cr_remains_possible_under_pm_template_competition():
     # its original model explicit rather than inheriting the instrument preset.
     settings['tube_target']=None
     settings.update(lanthanide_reporting=True, noble_gas_reporting=True)
-    result=analyze(ROOT/'SDD_Spectrum/shafa_50kv_20uA.mca', ROOT/'data/calibration.csv',
+    result=analyze(ROOT/'XRF_SDD/shafa_50kv_20uA.mca', ROOT/'data/calibration.csv',
                    ROOT/'data/xrf_relative_sensitivity.csv', config=AnalysisConfig(**settings))
     candidates=result['identification'].candidates.set_index('Element')
     assert candidates.loc['Cr','Status']=='tentative'
     assert candidates.loc['Cr','q_Fit']<=1e-6  # Original full fit is deliberately unchanged.
-    assert candidates.loc['Cr','Quantification_Status']=='not_estimable'
+    assert candidates.loc['Cr','Global_Quantification_Status']=='not_estimable'
     assert candidates.loc['Cr','Element_Class']=='common'  # Preference still requires an actual evidence tie.
     assert candidates.loc['Pm','Status']!='supported'
-    assert 'Cr' not in result['density'].Element.tolist()
+    cr_density=result['density'].set_index('Element').loc['Cr']
+    assert cr_density.Element_Status=='tentative'
+    assert 'conditional_on_pending_element_identity' in cr_density.Quality_Flags
     assert 'Cr' in result['summary']['elements_need_confirmation']
     reviews=result['summary']['uncertainty']['low_z_counterfactual_reviews']
     cr=next(item for item in reviews if item['Element']=='Cr' and item['Removed_Rival']=='Pm')
