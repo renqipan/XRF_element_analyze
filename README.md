@@ -6,7 +6,7 @@
 
 ## 1. 安装和查看帮助
 
-以下命令在项目根目录执行。项目要求 Python 3.8 或更新版本，依赖版本范围见 [pyproject.toml](pyproject.toml)。
+以下命令在项目根目录执行。推荐使用两平台 CI 所用的 Python 3.11。当前依赖使用 NumPy 1.x，若系统默认 Python 为 3.13 或更新版本，请用 Python 3.11 创建虚拟环境。依赖范围见 [pyproject.toml](pyproject.toml) 和 [NumPy 1.26.4 发布说明](https://numpy.org/devdocs/release/1.26.4-notes.html)。
 
 ### Ubuntu
 
@@ -15,14 +15,16 @@ python3 -m venv .venv
 .venv/bin/python -m pip install -e '.[test]'
 ```
 
+若 `python3` 指向较新的版本，使用 `python3.11 -m venv .venv`。
+
 ### Windows 11 的 Git Bash
 
 ```bash
-py -3 -m venv .venv
+py -3.11 -m venv .venv
 ./.venv/Scripts/python.exe -m pip install -e '.[test]'
 ```
 
-若 Windows 上的 Python 通过 `python` 调用，可使用 `python -m venv .venv` 创建环境。后文直接调用解释器的命令，在 Git Bash 中使用 `./.venv/Scripts/python.exe`。
+如果 `python --version` 显示 Python 3.11，也可用 `python -m venv .venv` 创建环境。后文直接调用解释器的命令，在 Git Bash 中使用 `./.venv/Scripts/python.exe`。
 
 如果项目的`.venv`已经安装完成，直接使用后文命令即可，无需重复安装或激活环境。安装后也可使用`xrf-analyze analyze ...`入口，本文统一采用模块命令。
 
