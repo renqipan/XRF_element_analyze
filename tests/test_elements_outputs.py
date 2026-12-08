@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 from types import SimpleNamespace
 
 import matplotlib.pyplot as plt
@@ -14,7 +15,7 @@ from xrf_analyzer.pipeline import analyze
 from xrf_analyzer.visualization import make_elements_plot, make_plots
 
 
-def test_compact_summary_includes_density_and_uncertainty_on_six_lines():
+def test_summary_table_includes_density_and_both_uncertainties():
     samples=[{'Spectrum_File':'sample.mca','Fit_Status':'success','Supported_Elements':'Fe,Ni','Possible_Elements':'Cr,Pm'}]
     records=[{'Spectrum_File':'sample.mca','Element':'Fe','Element_Status':'supported',
               'Relative_to_Reference':1.,'Reference_Element':'Fe','Uncertainty_percent':0.},
@@ -25,14 +26,15 @@ def test_compact_summary_includes_density_and_uncertainty_on_six_lines():
              {'Spectrum_File':'sample.mca','Element':'Pm','Element_Status':'ambiguous',
               'Relative_to_Reference':None,'Reference_Element':'Fe'}]
     lines=format_density_summary(samples,records).splitlines()
-    assert lines == [
-        '文件名：sample.mca',
-        '确定存在的元素：Fe, Ni',
-        '可能存在的元素：Cr, Pm',
-        '报告元素的相对质量面密度比值（Fe=1.0）：Fe=1.0；Ni=0.2；Cr（待定）=0.25；Pm（待定）=暂不可估计',
-        '报告元素的相对质量面密度比值误差（1σ）：Fe 1.0 (+- 0)；Ni 0.2 (+- 暂不可估计)；'
-        'Cr 0.25 (+- 0.025)；Pm 暂不可估计 (+- 暂不可估计)',
-        '',
+    assert lines[0] == '文件名：sample.mca'
+    assert lines[-1] == ''
+    assert re.split(r' {2,}', lines[1]) == ['元素', '状态', '相对比值', '误差 (1σ)', '相对误差 (%)']
+    assert len(lines[2].split()) == 5 and set(lines[2]) == {'-', ' '}
+    assert [re.split(r' {2,}', row) for row in lines[3:-1]] == [
+        ['Fe', '确定', '1.0', '± 0', '0.00%'],
+        ['Ni', '确定', '0.2', '暂不可估计', '暂不可估计'],
+        ['Cr', '待定', '0.25', '± 0.025', '10.00%'],
+        ['Pm', '待定', '暂不可估计', '暂不可估计', '暂不可估计'],
     ]
 
 

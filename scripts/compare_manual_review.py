@@ -13,7 +13,19 @@ import pandas as pd
 
 
 def read_summary(path):
-    lines = Path(path).read_text(encoding='utf-8-sig').splitlines()
+    text = Path(path).read_text(encoding='utf-8-sig')
+    lines = text.splitlines()
+    if len(lines) > 1 and lines[1].startswith('元素  '):
+        result = {}
+        for block in text.strip('\n').split('\n\n'):
+            filename, _, _, *rows = block.splitlines()
+            elements = {'supported': [], 'possible': []}
+            for row in rows:
+                symbol, status, _ = row.split(maxsplit=2)
+                if status in ('确定', '待定'):
+                    elements['supported' if status == '确定' else 'possible'].append(symbol)
+            result[filename.split('：', 1)[1]] = elements
+        return result
     has_confirmed_line = len(lines) > 1 and lines[1].startswith('确定存在的元素：')
     has_uncertainties = len(lines) > 4 and lines[4].startswith('报告元素的相对质量面密度比值误差')
     block_size = 6 if has_uncertainties else 5 if has_confirmed_line else 4

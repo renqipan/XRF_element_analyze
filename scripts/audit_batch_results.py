@@ -9,6 +9,7 @@ import json
 import sys
 import numpy as np
 import pandas as pd
+from xrf_analyzer.batch import DENSITY_TEXT_FORMAT, _density_values, format_density_summary
 from xrf_analyzer.element_prior import LANTHANIDE_Z, NOBLE_GAS_REPORTING_Z, NOBLE_GAS_Z, supported_for_reporting
 
 
@@ -21,26 +22,59 @@ def same_value(a, b):
     return str(a) == str(b)
 
 
+def _legacy_density_summary(samples, records, include_errors):
+    """Rebuild archived five- and six-line reports for exact comparison."""
+    lines = []
+    for sample in samples:
+        ratios, errors, references = [], [], set()
+        filename = sample['Spectrum_File']
+        for row in records:
+            if row['Spectrum_File'] != filename or not row.get('Element'):
+                continue
+            mean, error, _ = _density_values(row)
+            if error.startswith('± '):
+                error = error[2:]
+            if mean != '暂不可估计' and row.get('Reference_Element'):
+                references.add(str(row['Reference_Element']))
+            status = '' if row['Element_Status'] == 'supported' else '（待定）'
+            ratios.append(f"{row['Element']}{status}={mean}")
+            errors.append(f"{row['Element']} {mean} (+- {error})")
+        failed = sample['Fit_Status'] != 'success'
+        identity = '无法判定' if failed else '无'
+        density = '无法判定（分析失败）' if failed else '无'
+        prefix = f'（{next(iter(references))}=1.0）' if len(references) == 1 else ''
+        lines.extend([
+            '文件名：'+' '.join(filename.splitlines()),
+            '确定存在的元素：'+(sample.get('Supported_Elements', '').replace(',', ', ') or identity),
+            '可能存在的元素：'+(sample.get('Possible_Elements', '').replace(',', ', ') or identity),
+            '报告元素的相对质量面密度比值'+prefix+'：'+('；'.join(ratios) or density),
+        ])
+        if include_errors:
+            lines.append('报告元素的相对质量面密度比值误差（1σ）：'+('；'.join(errors) or density))
+        lines.append('')
+    return '\n'.join(lines)+'\n' if lines else ''
+
+
 def main(root):
     out = Path(root)
     manifest = json.loads((out/'batch_manifest.json').read_text())
     samples = pd.read_csv(out/'batch_summary.txt', sep='\t', encoding='utf-8-sig').fillna('')
     detail=json.loads((out/'density_details.json').read_text())
     aggregate=pd.DataFrame(detail['records'],columns=detail['columns'])
-    from xrf_analyzer.batch import format_density_summary
     actual = (out/'relative_areal_density_all.txt').read_text(encoding='utf-8-sig')
     text_format = manifest.get('text_format', '')
+    has_tables = text_format == DENSITY_TEXT_FORMAT
     has_uncertainties = 'five content lines' in text_format
-    has_confirmed_line = has_uncertainties or 'four content lines' in text_format
-    block_size = 6 if has_uncertainties else 5 if has_confirmed_line else 4
-    if has_confirmed_line:
-        expected = format_density_summary(manifest['samples'], detail['records'])
-        if not has_uncertainties:
-            expected = ''.join(line for i, line in enumerate(expected.splitlines(keepends=True)) if i % 6 != 4)
-        assert actual == expected
-    lines = actual.splitlines()
-    assert len(lines) == block_size*len(samples)
-    assert all(line=='' for line in lines[block_size-1::block_size])
+    has_confirmed_lines = has_uncertainties or 'four content lines' in text_format
+    if has_tables:
+        assert actual == format_density_summary(manifest['samples'], detail['records'])
+    else:
+        if has_confirmed_lines:
+            assert actual == _legacy_density_summary(manifest['samples'], detail['records'], has_uncertainties)
+        block_size = 6 if has_uncertainties else 5 if has_confirmed_lines else 4
+        lines = actual.splitlines()
+        assert len(lines) == block_size*len(samples)
+        assert all(line=='' for line in lines[block_size-1::block_size])
     errors, records = [], []
     for _, sample in samples.iterrows():
         name = sample.Spectrum_File
@@ -122,7 +156,7 @@ def main(root):
             check(np.isfinite(local_fit.to_numpy()[:,1:].astype(float)).all(),'Nonfinite local measurement model')
         if len(numeric):
             check(np.isclose(numeric.Fraction_among_Reported_Elements.sum(),1.), 'Reported fractions do not sum to 1')
-            if has_confirmed_line and summary['parameters'].get('reference_element') is None:
+            if (has_tables or has_confirmed_lines) and summary['parameters'].get('reference_element') is None:
                 check(numeric.Relative_to_Reference.max()==1., 'Largest automatic ratio is not 1.0')
         if not summary['quantitative_interpretation_valid']:
             check(density.Relative_to_Reference.isna().all(), 'Invalid quantitative sample has numeric ratios')

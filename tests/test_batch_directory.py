@@ -62,16 +62,14 @@ def test_directory_batch_spaces_case_collisions_and_failure_continuation(synthet
     assert set(valid.Ratio_Status) == {'available'}
     assert 'Possible_Elements' in aggregate.columns
     text=(output/'relative_areal_density_all.txt').read_text(encoding='utf-8-sig')
-    lines = text.splitlines()
-    assert len(lines)==24
-    for i, prefix in enumerate(('文件名：', '确定存在的元素：', '可能存在的元素：',
-                                '报告元素的相对质量面密度比值', '报告元素的相对质量面密度比值误差（1σ）：')):
-        assert all(line.startswith(prefix) for line in lines[i::6])
-    assert all(line=='' for line in lines[5::6])
-    assert lines.count('报告元素的相对质量面密度比值误差（1σ）：Fe 1.0 (+- 0)') == 3
-    assert lines.count('报告元素的相对质量面密度比值误差（1σ）：无法判定（分析失败）') == 1
-    assert lines.count('确定存在的元素：无法判定') == 1
-    assert lines.count('可能存在的元素：无法判定') == 1
+    assert text.endswith('\n\n')
+    blocks = [block.splitlines() for block in text.rstrip('\n').split('\n\n')]
+    assert len(blocks) == 4
+    assert all(len(block) == 4 for block in blocks)
+    assert {block[0] for block in blocks} == {'文件名：'+name for name in summary.Spectrum_File}
+    assert all(block[1].split() == ['元素', '状态', '相对比值', '误差', '(1σ)', '相对误差', '(%)'] for block in blocks)
+    assert blocks[0][3].split() == ['—', '分析失败', '—', '—', '—']
+    assert all(block[3].split() == ['Fe', '确定', '1.0', '±', '0', '0.00%'] for block in blocks[1:])
     assert valid.groupby('Spectrum_File').Relative_to_Reference.max().eq(1.).all()
     assert not list(output.glob('*.spectrum_fit.png'))
 
