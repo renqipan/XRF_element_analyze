@@ -14,20 +14,24 @@ from xrf_analyzer.pipeline import analyze
 from xrf_analyzer.visualization import make_elements_plot, make_plots
 
 
-def test_compact_summary_includes_pending_density_and_has_five_lines_with_blank_separator():
-    samples=[{'Spectrum_File':'sample.mca','Fit_Status':'success','Supported_Elements':'Fe','Possible_Elements':'Cr,Pm'}]
+def test_compact_summary_includes_density_and_uncertainty_on_six_lines():
+    samples=[{'Spectrum_File':'sample.mca','Fit_Status':'success','Supported_Elements':'Fe,Ni','Possible_Elements':'Cr,Pm'}]
     records=[{'Spectrum_File':'sample.mca','Element':'Fe','Element_Status':'supported',
-              'Relative_to_Reference':1.,'Reference_Element':'Fe'},
+              'Relative_to_Reference':1.,'Reference_Element':'Fe','Uncertainty_percent':0.},
+             {'Spectrum_File':'sample.mca','Element':'Ni','Element_Status':'supported',
+              'Relative_to_Reference':.2,'Reference_Element':'Fe','Uncertainty_percent':None},
              {'Spectrum_File':'sample.mca','Element':'Cr','Element_Status':'tentative',
-              'Relative_to_Reference':.25,'Reference_Element':'Fe'},
+              'Relative_to_Reference':.25,'Reference_Element':'Fe','Uncertainty_percent':10.},
              {'Spectrum_File':'sample.mca','Element':'Pm','Element_Status':'ambiguous',
               'Relative_to_Reference':None,'Reference_Element':'Fe'}]
     lines=format_density_summary(samples,records).splitlines()
     assert lines == [
         '文件名：sample.mca',
-        '确定存在的元素：Fe',
+        '确定存在的元素：Fe, Ni',
         '可能存在的元素：Cr, Pm',
-        '报告元素的相对质量面密度比值（Fe=1.0）：Fe=1.0；Cr（待定）=0.25；Pm（待定）=暂不可估计',
+        '报告元素的相对质量面密度比值（Fe=1.0）：Fe=1.0；Ni=0.2；Cr（待定）=0.25；Pm（待定）=暂不可估计',
+        '报告元素的相对质量面密度比值误差（1σ）：Fe 1.0 (+- 0)；Ni 0.2 (+- 暂不可估计)；'
+        'Cr 0.25 (+- 0.025)；Pm 暂不可估计 (+- 暂不可估计)',
         '',
     ]
 

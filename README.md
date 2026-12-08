@@ -316,7 +316,7 @@ Ca诊断另有`calcium_analysis.json`及适用时的`calcium_region.png`。其�
 
 - `spectra/<完整谱文件名>/`：各样品完整报告。
 - 根目录`<stem>_elements.png`：简洁元素图；同stem输入使用独立子目录避免覆盖。
-- `relative_areal_density_all.txt` 为 UTF-8 BOM 文本。每个输入占五行，依次为文件名、确定存在的元素、可能存在的元素、报告元素的相对质量面密度比值和空白行。失败输入同样占五行。
+- `relative_areal_density_all.txt` 为 UTF-8 BOM 文本。每个输入占六行，依次为文件名、确定存在的元素、可能存在的元素、报告元素的相对质量面密度比值、比值及其标准误差、空白行。第五行使用 `element mean (+- error)`，例如 `Fe 0.25 (+- 0.025)`。失败输入同样占六行。
 - `density_details.json`：机器可读数值、误差、方法与失败原因。
 - `batch_summary.txt`：每样品一行的摘要。
 - `batch_manifest.json`：输入哈希、参数、进度及逐样品结果。
@@ -331,6 +331,8 @@ q_Area_i = 净主线组面积 A_i / 该组灵敏度合计 S_i
 ```
 
 双线总面积使用同一双线的 S 合计。`q_Area` 是局部面积/S，用于默认比值。`q_Fit` 记录全谱固定分支模板幅度。归一化份额以所有通过面积检查的报告元素的 `q_Area` 之和为分母。待定元素的数值以峰归属成立为条件，身份见 `Element_Status`。
+
+汇总第五行的 `mean` 是该谱的比值估计，`error` 是同一比值单位下的 1σ 标准误差，按 `abs(mean) × Uncertainty_percent / 100` 换算。程序计算比值误差时计入该元素与参考元素之间的协方差。参考元素与自身相比时写为 `1.0 (+- 0)`，无法估计的比值或误差标为「暂不可估计」。
 
 常规局部面积检查失败时，程序用全谱校正得到的峰位和峰宽重新拟合。宽窗口得到可分辨的正面积且通过显著性检查时，该面积可用于表观比值。比较窗口和原自由响应拟合的面积差异计入误差。采用这一复测的比值在 `Quality_Flags` 中标为 `fixed_response_wide_window_retry`，具体过程记录在 `quantification_audit.json`。
 

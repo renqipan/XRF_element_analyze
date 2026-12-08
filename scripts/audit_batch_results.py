@@ -29,10 +29,15 @@ def main(root):
     aggregate=pd.DataFrame(detail['records'],columns=detail['columns'])
     from xrf_analyzer.batch import format_density_summary
     actual = (out/'relative_areal_density_all.txt').read_text(encoding='utf-8-sig')
-    five_line_format = 'four content lines' in manifest.get('text_format', '')
-    block_size = 5 if five_line_format else 4
-    if five_line_format:
-        assert actual == format_density_summary(manifest['samples'], detail['records'])
+    text_format = manifest.get('text_format', '')
+    has_uncertainties = 'five content lines' in text_format
+    has_confirmed_line = has_uncertainties or 'four content lines' in text_format
+    block_size = 6 if has_uncertainties else 5 if has_confirmed_line else 4
+    if has_confirmed_line:
+        expected = format_density_summary(manifest['samples'], detail['records'])
+        if not has_uncertainties:
+            expected = ''.join(line for i, line in enumerate(expected.splitlines(keepends=True)) if i % 6 != 4)
+        assert actual == expected
     lines = actual.splitlines()
     assert len(lines) == block_size*len(samples)
     assert all(line=='' for line in lines[block_size-1::block_size])
@@ -117,7 +122,7 @@ def main(root):
             check(np.isfinite(local_fit.to_numpy()[:,1:].astype(float)).all(),'Nonfinite local measurement model')
         if len(numeric):
             check(np.isclose(numeric.Fraction_among_Reported_Elements.sum(),1.), 'Reported fractions do not sum to 1')
-            if five_line_format and summary['parameters'].get('reference_element') is None:
+            if has_confirmed_line and summary['parameters'].get('reference_element') is None:
                 check(numeric.Relative_to_Reference.max()==1., 'Largest automatic ratio is not 1.0')
         if not summary['quantitative_interpretation_valid']:
             check(density.Relative_to_Reference.isna().all(), 'Invalid quantitative sample has numeric ratios')

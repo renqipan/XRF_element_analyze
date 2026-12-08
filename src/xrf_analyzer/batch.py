@@ -9,6 +9,7 @@ import argparse
 from dataclasses import asdict
 import json
 import logging
+from math import isfinite
 from pathlib import Path
 import shutil
 import time
@@ -52,28 +53,38 @@ def _atomic_txt(path, rows, columns):
 
 
 def format_density_summary(samples,records):
-    """Four content lines and one blank line per input, including failed inputs."""
+    """Five content lines and one blank line per input, including failed inputs."""
     lines=[]
     clean=lambda value:' '.join(str(value).splitlines())
     for sample in samples:
         entries=[]
+        errors=[]
         references=set()
         for row in records:
             if row['Spectrum_File']!=sample['Spectrum_File'] or not row.get('Element'):continue
             ratio=row.get('Relative_to_Reference')
             text='暂不可估计'
-            if ratio is not None and pd.notna(ratio):
+            error='暂不可估计'
+            if pd.notna(ratio) and isfinite(ratio):
                 text='1.0' if ratio == 1. else '%.6g'%ratio
+                uncertainty=row.get('Uncertainty_percent')
+                if pd.notna(uncertainty) and isfinite(uncertainty) and uncertainty >= 0.:
+                    sigma=abs(ratio)*(uncertainty/100.)
+                    if isfinite(sigma):
+                        error='%.6g'%sigma
                 if row.get('Reference_Element'):references.add(str(row['Reference_Element']))
             element = row['Element'] + ('（待定）' if row['Element_Status'] != 'supported' else '')
             entries.append('%s=%s'%(element,text))
+            errors.append('%s %s (+- %s)'%(row['Element'],text,error))
         failed=sample['Fit_Status']!='success'
         identity_placeholder = '无法判定' if failed else '无'
+        density_placeholder = '无法判定（分析失败）' if failed else '无'
         prefix='报告元素的相对质量面密度比值'+('（%s=1.0）'%next(iter(references)) if len(references)==1 else '')+'：'
         lines.extend(['文件名：'+clean(sample['Spectrum_File']),
                       '确定存在的元素：'+(clean(sample.get('Supported_Elements','')).replace(',',', ') or identity_placeholder),
                       '可能存在的元素：'+(clean(sample.get('Possible_Elements','')).replace(',',', ') or identity_placeholder),
-                      prefix+('；'.join(entries) or ('无法判定（分析失败）' if failed else '无')),
+                      prefix+('；'.join(entries) or density_placeholder),
+                      '报告元素的相对质量面密度比值误差（1σ）：'+('；'.join(errors) or density_placeholder),
                       ''])
     return '\n'.join(lines)+'\n' if lines else ''
 
@@ -123,7 +134,7 @@ def run_batch(input_dir, output_dir, calibration, sensitivity, config=None):
         'failures': 0, 'completed': False,
         'physical_conditions_policy': 'No tube voltage, target, or sensitivity matching inferred from filenames',
         'aggregate_density_txt': 'relative_areal_density_all.txt', 'sample_summary_txt': 'batch_summary.txt',
-        'text_format': 'UTF-8 BOM; four content lines and one blank line per spectrum',
+        'text_format': 'UTF-8 BOM; five content lines and one blank line per spectrum',
         'density_details_json': 'density_details.json',
         'samples': sample_rows,
     }

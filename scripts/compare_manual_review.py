@@ -14,8 +14,9 @@ import pandas as pd
 
 def read_summary(path):
     lines = Path(path).read_text(encoding='utf-8-sig').splitlines()
-    five_line_format = len(lines) > 1 and lines[1].startswith('确定存在的元素：')
-    block_size = 5 if five_line_format else 4
+    has_confirmed_line = len(lines) > 1 and lines[1].startswith('确定存在的元素：')
+    has_uncertainties = len(lines) > 4 and lines[4].startswith('报告元素的相对质量面密度比值误差')
+    block_size = 6 if has_uncertainties else 5 if has_confirmed_line else 4
     if len(lines) % block_size or any(lines[block_size-1::block_size]):
         raise ValueError('Expected a blank separator after each spectrum block')
     result = {}
@@ -24,7 +25,7 @@ def read_summary(path):
         confirmed = lines[i+1].split('：', 1)[1]
         pending = lines[i+2].split('：', 1)[1].strip()
         result[name] = {
-            'supported': re.findall(r'\b[A-Z][a-z]?\b' if five_line_format else r'\b([A-Z][a-z]?)=', confirmed),
+            'supported': re.findall(r'\b[A-Z][a-z]?\b' if has_confirmed_line else r'\b([A-Z][a-z]?)=', confirmed),
             'possible': [] if pending in ('无', '无法判定') else [s.strip() for s in pending.split(',')],
         }
     return result

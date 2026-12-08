@@ -63,10 +63,13 @@ def test_directory_batch_spaces_case_collisions_and_failure_continuation(synthet
     assert 'Possible_Elements' in aggregate.columns
     text=(output/'relative_areal_density_all.txt').read_text(encoding='utf-8-sig')
     lines = text.splitlines()
-    assert len(lines)==20
-    for i, prefix in enumerate(('文件名：', '确定存在的元素：', '可能存在的元素：', '报告元素的相对质量面密度比值')):
-        assert all(line.startswith(prefix) for line in lines[i::5])
-    assert all(line=='' for line in lines[4::5])
+    assert len(lines)==24
+    for i, prefix in enumerate(('文件名：', '确定存在的元素：', '可能存在的元素：',
+                                '报告元素的相对质量面密度比值', '报告元素的相对质量面密度比值误差（1σ）：')):
+        assert all(line.startswith(prefix) for line in lines[i::6])
+    assert all(line=='' for line in lines[5::6])
+    assert lines.count('报告元素的相对质量面密度比值误差（1σ）：Fe 1.0 (+- 0)') == 3
+    assert lines.count('报告元素的相对质量面密度比值误差（1σ）：无法判定（分析失败）') == 1
     assert lines.count('确定存在的元素：无法判定') == 1
     assert lines.count('可能存在的元素：无法判定') == 1
     assert valid.groupby('Spectrum_File').Relative_to_Reference.max().eq(1.).all()
