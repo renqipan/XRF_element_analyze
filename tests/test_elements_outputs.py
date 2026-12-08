@@ -35,7 +35,7 @@ def test_summary_table_includes_density_and_both_uncertainties():
     assert [re.split(r' {2,}', row) for row in lines[3:-1]] == [
         ['Fe', '确定', '1.0', '± 0', '0.00%'],
         ['Ni', '确定', '0.2', '暂不可估计', '暂不可估计'],
-        ['Cr', '待定（弱峰）', '0.25', '± 0.025', '10.00%'],
+        ['Cr', '待定', '0.25', '± 0.025', '10.00%'],
         ['Pm', '待定', '暂不可估计', '暂不可估计', '暂不可估计'],
     ]
 

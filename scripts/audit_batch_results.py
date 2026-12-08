@@ -6,6 +6,7 @@ quantitative gating, not the correctness of an unknown sample's composition.
 from pathlib import Path
 import hashlib
 import json
+import re
 import sys
 import numpy as np
 import pandas as pd
@@ -56,6 +57,20 @@ def _legacy_density_summary(samples, records, include_errors):
     return '\n'.join(lines)+'\n' if lines else ''
 
 
+def _table_cells(report):
+    """Ignore column padding when checking tables with the previous status label."""
+    rows = []
+    for line in report.splitlines():
+        cells = re.split(r' {2,}', line) if not line.startswith('文件名：') else [line]
+        if len(cells) == 5:
+            if cells[1] == '待定（弱峰）':
+                cells[1] = '待定'
+            if all(set(cell) == {'-'} for cell in cells):
+                cells = ['-'] * 5
+        rows.append(cells)
+    return rows
+
+
 def main(root):
     out = Path(root)
     manifest = json.loads((out/'batch_manifest.json').read_text())
@@ -68,7 +83,11 @@ def main(root):
     has_uncertainties = 'five content lines' in text_format
     has_confirmed_lines = has_uncertainties or 'four content lines' in text_format
     if has_tables:
-        assert actual == format_density_summary(manifest['samples'], detail['records'])
+        expected = format_density_summary(manifest['samples'], detail['records'])
+        if '待定（弱峰）' in actual:
+            assert _table_cells(actual) == _table_cells(expected)
+        else:
+            assert actual == expected
     else:
         if has_confirmed_lines:
             assert actual == _legacy_density_summary(manifest['samples'], detail['records'], has_uncertainties)

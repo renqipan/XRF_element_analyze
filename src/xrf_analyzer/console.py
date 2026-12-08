@@ -2,7 +2,7 @@
 from pathlib import Path
 import math
 from .element_prior import supported_for_reporting
-from .quantification import CONDITIONAL_AREA_STATUS, VALID_DENSITY_STATUSES
+from .quantification import VALID_DENSITY_STATUSES
 
 
 def print_run_summary(result, stream=None):
@@ -22,10 +22,7 @@ def print_run_summary(result, stream=None):
     if result['density'].empty:
         print('  无可报告的元素', file=stream)
     for row in result['density'].itertuples(index=False):
-        identity = '（待定）' if row.Element in possible else ''
-        if row.Quantification_Status == CONDITIONAL_AREA_STATUS:
-            identity = '（待定，弱峰）'
-        element = row.Element + identity
+        element = row.Element + ('（待定）' if row.Element in possible else '')
         ratio = row.Relative_to_Reference
         if ratio is not None and math.isfinite(float(ratio)):
             print('  %s / %s = %.6g' % (element, row.Reference_Element, ratio), file=stream)

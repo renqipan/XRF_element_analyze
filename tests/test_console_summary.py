@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import numpy as np
 import pandas as pd
 from xrf_analyzer.console import print_run_summary, print_failed_summary
+from xrf_analyzer.quantification import CONDITIONAL_AREA_STATUS
 
 
 def test_summary_reports_numeric_and_withheld_ratios_and_possible_elements():
@@ -18,7 +19,7 @@ def test_summary_reports_numeric_and_withheld_ratios_and_possible_elements():
             {'Element': 'Fe', 'Reference_Element': None, 'Relative_to_Reference': np.nan,
              'Quantification_Status': 'global_model_mismatch'},
             {'Element': 'Ag', 'Reference_Element': 'Fe', 'Relative_to_Reference': .1,
-             'Quantification_Status': 'supported'}])}
+             'Quantification_Status': CONDITIONAL_AREA_STATUS}])}
     stream = StringIO()
     print_run_summary(result, stream)
     output = stream.getvalue()

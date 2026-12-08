@@ -22,7 +22,7 @@ from .console import print_failed_summary
 from .element_prior import supported_for_reporting
 from .manual_peaks import parse_peak_energies
 from .pipeline import analyze
-from .quantification import CONDITIONAL_AREA_STATUS, DENSITY_COLUMNS, VALID_DENSITY_STATUSES
+from .quantification import DENSITY_COLUMNS, VALID_DENSITY_STATUSES
 from .reporting import ANALYSIS_OUTPUT_FILES, sha256, write_json
 
 PREFIX_COLUMNS = ['Spectrum_File', 'Sample_ID', 'Spectrum_SHA256', 'Record_Type',
@@ -81,8 +81,6 @@ def format_density_summary(samples, records):
     for record in records:
         if record.get('Element'):
             status = '确定' if record['Element_Status'] == 'supported' else '待定'
-            if record.get('Quantification_Status') == CONDITIONAL_AREA_STATUS:
-                status = '待定（弱峰）'
             by_spectrum[record['Spectrum_File']].append((record['Element'], status, *_density_values(record)))
 
     lines = []

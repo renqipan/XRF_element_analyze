@@ -320,7 +320,7 @@ def analyze(spectrum, calibration, sensitivity, output_dir=None, config=None, ba
         warnings.append('No quantitatively valid elements; fraction denominator is empty; see separate identification statuses')
     weak = density.loc[density.Quantification_Status.eq(CONDITIONAL_AREA_STATUS), 'Element'].tolist()
     if weak:
-        warnings.append('弱峰条件估计: '+', '.join(weak)+'；峰信号低于常规定量显著性要求')
+        warnings.append('峰信号低于常规定量显著性要求，采用条件估计的元素包括 '+', '.join(weak))
     if needs_confirmation:
         warnings.append('需要进一步确定（待定）的元素: '+', '.join(needs_confirmation)+'；其比值以候选身份成立为条件')
     versions = {}
