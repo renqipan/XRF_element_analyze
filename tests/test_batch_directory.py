@@ -124,7 +124,8 @@ def test_shell_runs_from_other_directory_and_forwards_options(synthetic, tmp_pat
         env.pop('PYTHON_BIN', None)
     else:
         env['PYTHON_BIN'] = sys.executable
-    result = subprocess.run(['bash', (ROOT/'analyze_all_spectrums.sh').as_posix(), '--input-dir', source.as_posix(),
+    bash = env.get('XRF_TEST_BASH', 'bash')
+    result = subprocess.run([bash, (ROOT/'analyze_all_spectrums.sh').as_posix(), '--input-dir', source.as_posix(),
                              '--output-dir', output.as_posix(), '--calibration', calibration.as_posix(),
                              '--sensitivity', sensitivity.as_posix(), '--config', config.as_posix(),
                              '--find_peaks', '[6.4039, 7.058]'] + (['--tube-target', target] if target else []),

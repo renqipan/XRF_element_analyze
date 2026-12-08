@@ -27,6 +27,7 @@ jobs:
           python -m venv .venv
           if [[ "$RUNNER_OS" == Windows ]]; then
             venv_python=./.venv/Scripts/python.exe
+            export XRF_TEST_BASH="$(cygpath -wa "$BASH")"
           else
             venv_python=./.venv/bin/python
           fi

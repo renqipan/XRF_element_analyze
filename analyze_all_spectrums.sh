@@ -6,20 +6,22 @@ set -euo pipefail
 XRF_PROJECT_DIR="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
 venv_python="$XRF_PROJECT_DIR/.venv/bin/python"
-if [[ "${OSTYPE:-}" == msys* ]]; then
+windows_bash=false
+if [[ "${OS:-}" == Windows_NT || "${OSTYPE:-}" == msys* || "${OSTYPE:-}" == cygwin* ]]; then
+  windows_bash=true
   venv_python="$XRF_PROJECT_DIR/.venv/Scripts/python.exe"
 fi
 
 if [[ -n "${PYTHON_BIN:-}" ]]; then
   python_command=("$PYTHON_BIN")
-  if [[ "${OSTYPE:-}" == msys* && "$PYTHON_BIN" == *\\* ]]; then
+  if [[ "$windows_bash" == true && "$PYTHON_BIN" == *\\* ]]; then
     python_command=("$(cygpath -u "$PYTHON_BIN")")
   fi
-elif [[ -x "$venv_python" ]]; then
+elif [[ -x "$venv_python" || ( "$windows_bash" == true && -f "$venv_python" ) ]]; then
   python_command=("$venv_python")
-elif [[ "${OSTYPE:-}" == msys* ]] && command -v py >/dev/null 2>&1; then
+elif [[ "$windows_bash" == true ]] && command -v py >/dev/null 2>&1; then
   python_command=(py -3)
-elif [[ "${OSTYPE:-}" == msys* ]] && command -v python >/dev/null 2>&1; then
+elif [[ "$windows_bash" == true ]] && command -v python >/dev/null 2>&1; then
   python_command=(python)
 elif command -v python3 >/dev/null 2>&1; then
   python_command=(python3)

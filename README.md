@@ -8,14 +8,14 @@
 
 以下命令在项目根目录执行。项目要求 Python 3.8 或更新版本，依赖版本范围见 [pyproject.toml](pyproject.toml)。
 
-Ubuntu
+### Ubuntu
 
 ```bash
 python3 -m venv .venv
 .venv/bin/python -m pip install -e '.[test]'
 ```
 
-Windows 11 的 Git Bash
+### Windows 11 的 Git Bash
 
 ```bash
 py -3 -m venv .venv
@@ -216,7 +216,7 @@ PY
 
 ## 6. 整个目录批量分析
 
-Ubuntu 和 Windows 11 的 Git Bash 使用同一条批处理命令。
+按第一节安装依赖后，Ubuntu 和 Windows 11 的 Git Bash 使用同一条批处理命令。脚本会自动找到项目的虚拟环境。
 
 ```bash
 ./analyze_all_spectrums.sh
@@ -228,12 +228,12 @@ Ubuntu 和 Windows 11 的 Git Bash 使用同一条批处理命令。
 
 批处理屏幕显示进度、分析结论和运行错误；编码、标定、模型失配、待定元素等分析诊断WARNING保存在逐谱`fit_summary.json`。
 
-自定义输入、输出和靶材：
+以下示例指定输入、输出、靶材及参考元素。Git Bash 中的路径可使用正斜杠，路径含空格时请加引号。
 
 ```bash
 ./analyze_all_spectrums.sh \
-  --input-dir XRF_SDD \
-  --output-dir XRF_Analyze_results_ag \
+  --input-dir "XRF_SDD" \
+  --output-dir "XRF 分析结果" \
   --tube-target Ag \
   --reference-element Fe
 
