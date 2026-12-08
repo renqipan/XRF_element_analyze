@@ -12,7 +12,8 @@
 
 ```bash
 python3 -m venv .venv
-.venv/bin/python -m pip install -e '.[test]'
+source .venv/bin/activate
+python -m pip install -e '.[test]'
 ```
 
 若 `python3` 指向较新的版本，使用 `python3.11 -m venv .venv`。
@@ -21,27 +22,28 @@ python3 -m venv .venv
 
 ```bash
 py -3.11 -m venv .venv
-./.venv/Scripts/python.exe -m pip install -e '.[test]'
+source .venv/Scripts/activate
+python -m pip install -e '.[test]'
 ```
 
-如果 `python --version` 显示 Python 3.11，也可用 `python -m venv .venv` 创建环境。后文直接调用解释器的命令，在 Git Bash 中使用 `./.venv/Scripts/python.exe`。
+如果 `python --version` 显示 Python 3.11，也可用 `python -m venv .venv` 创建环境。
 
-如果项目的`.venv`已经安装完成，直接使用后文命令即可，无需重复安装或激活环境。安装后也可使用`xrf-analyze analyze ...`入口，本文统一采用模块命令。
+在新终端里，已有的 `.venv` 只需用对应系统的 `source` 命令重新激活。两平台在激活后均使用下面的 `python -m` 命令。批处理脚本 `./analyze_all_spectrums.sh` 会自动查找虚拟环境。
 
 ```bash
 # 单谱分析的全部可用选项
-.venv/bin/python -m xrf_analyzer analyze --help
+python -m xrf_analyzer analyze --help
 
 # 目录批处理选项；同时支持转发单谱分析选项
-.venv/bin/python -m xrf_analyzer.batch --help
+python -m xrf_analyzer.batch --help
 ```
 
 运行项目测试：
 
 ```bash
-OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 .venv/bin/python -m pytest -q
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python -m pytest -q
 # 或使用验证脚本：
-PYTHON_BIN=.venv/bin/python bash scripts/verify.sh
+PYTHON_BIN=python bash scripts/verify.sh
 ```
 
 ## 2. 准备输入文件
@@ -86,12 +88,10 @@ Element,Kalpha1,Kalpha2,Kbeta1,Lalpha1,Lalpha2,Lbeta1,Lbeta2,Lgamma1,Malpha1
 
 ## 3. 单谱分析
 
-使用项目自带标定和灵敏度时，最简命令为：
+从项目根目录运行。激活虚拟环境后，Ubuntu 和 Windows Git Bash 都使用这条命令，默认读取项目自带的标定和灵敏度。
 
 ```bash
-.venv/bin/python -m xrf_analyzer analyze \
-  --spectrum XRF_SDD/shafa_50kv_20uA.mca \
-  --output-dir results/shafa_default
+python -m xrf_analyzer analyze --spectrum XRF_SDD/shafa_50kv_20uA.mca --output-dir results/shafa_default
 ```
 
 自定义文件时，追加`--calibration 文件路径`和/或`--sensitivity 文件路径`。
@@ -99,7 +99,7 @@ Element,Kalpha1,Kalpha2,Kbeta1,Lalpha1,Lalpha2,Lbeta1,Lbeta2,Lgamma1,Malpha1
 显式使用shafa配置：
 
 ```bash
-.venv/bin/python -m xrf_analyzer analyze \
+python -m xrf_analyzer analyze \
   --spectrum XRF_SDD/shafa_50kv_20uA.mca \
   --calibration data/calibration.csv \
   --sensitivity data/xrf_relative_sensitivity.csv \
@@ -114,7 +114,7 @@ Element,Kalpha1,Kalpha2,Kbeta1,Lalpha1,Lalpha2,Lbeta1,Lbeta2,Lgamma1,Malpha1
 一次指定多个谱时，各输入stem必须不同，报告写入输出目录下以stem命名的子目录：
 
 ```bash
-.venv/bin/python -m xrf_analyzer analyze \
+python -m xrf_analyzer analyze \
   --spectrum examples/mixture_Fe_Cu_Pb.csv examples/overlap_Pb_As.csv \
   --calibration examples/calibration.csv \
   --sensitivity data/xrf_relative_sensitivity.csv \
@@ -157,7 +157,7 @@ JSON使用下划线字段名，例如：
 查看当前单谱命令完整预设（输入文件路径默认值另外见`--help`中的`--calibration`和`--sensitivity`）：
 
 ```bash
-.venv/bin/python - <<'PY'
+python - <<'PY'
 import json
 from xrf_analyzer.config import single_spectrum_defaults
 print(json.dumps(single_spectrum_defaults().to_dict(), indent=2, ensure_ascii=False))
@@ -167,7 +167,7 @@ PY
 查看某个JSON文件：
 
 ```bash
-.venv/bin/python -m json.tool configs/shafa.json
+python -m json.tool configs/shafa.json
 ```
 
 运行后，输出目录`fit_summary.json`中的`parameters`记录合并后的配置；`effective_parameters`、`acquisition_cutoff`和`response_initialization`记录实际采用的采集域及自适应参数。`--help`列出可用选项，但不会逐项展示所有默认值。
@@ -200,7 +200,7 @@ PY
 `find_peaks`默认`None`（JSON为`null`），表示自动寻峰。非空列表会**替代自动寻峰**。shafa手动参考峰心示例：
 
 ```bash
-.venv/bin/python -m xrf_analyzer analyze \
+python -m xrf_analyzer analyze \
   --spectrum XRF_SDD/shafa_50kv_20uA.mca \
   --calibration data/calibration.csv \
   --sensitivity data/xrf_relative_sensitivity.csv \
