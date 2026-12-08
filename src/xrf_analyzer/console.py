@@ -2,6 +2,7 @@
 from pathlib import Path
 import math
 from .element_prior import supported_for_reporting
+from .quantification import CONDITIONAL_AREA_STATUS, VALID_DENSITY_STATUSES
 
 
 def print_run_summary(result, stream=None):
@@ -21,7 +22,10 @@ def print_run_summary(result, stream=None):
     if result['density'].empty:
         print('  无可报告的元素', file=stream)
     for row in result['density'].itertuples(index=False):
-        element = row.Element + ('（待定）' if row.Element in possible else '')
+        identity = '（待定）' if row.Element in possible else ''
+        if row.Quantification_Status == CONDITIONAL_AREA_STATUS:
+            identity = '（待定，弱峰）'
+        element = row.Element + identity
         ratio = row.Relative_to_Reference
         if ratio is not None and math.isfinite(float(ratio)):
             print('  %s / %s = %.6g' % (element, row.Reference_Element, ratio), file=stream)
@@ -29,7 +33,7 @@ def print_run_summary(result, stream=None):
             reason = row.Quantification_Status
             if reason == 'local_area_not_estimable':
                 reason = row.Measurement_Failure_Reason or reason
-            if reason == 'supported':
+            if reason in VALID_DENSITY_STATUSES:
                 reason = '参考元素暂不可估计'
             print('  %s：暂不可估计（%s）' % (element, reason), file=stream)
     print('可能存在（待定）：' + (', '.join(possible) or '无'), file=stream, flush=True)

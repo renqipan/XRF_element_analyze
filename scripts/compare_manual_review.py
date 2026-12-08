@@ -22,7 +22,7 @@ def read_summary(path):
             elements = {'supported': [], 'possible': []}
             for row in rows:
                 symbol, status, _ = row.split(maxsplit=2)
-                if status in ('确定', '待定'):
+                if status in ('确定', '待定', '待定（弱峰）'):
                     elements['supported' if status == '确定' else 'possible'].append(symbol)
             result[filename.split('：', 1)[1]] = elements
         return result

@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 from xrf_analyzer.batch import DENSITY_TEXT_FORMAT, _density_values, format_density_summary
 from xrf_analyzer.element_prior import LANTHANIDE_Z, NOBLE_GAS_REPORTING_Z, NOBLE_GAS_Z, supported_for_reporting
+from xrf_analyzer.quantification import CONDITIONAL_AREA_STATUS, VALID_DENSITY_STATUSES
 
 
 def same_value(a, b):
@@ -134,7 +135,10 @@ def main(root):
         check(set(filter(None,sample.Possible_Elements.split(',')))==possible,
               'Possible elements in sample TXT disagree with JSON')
         numeric = density.loc[density.Relative_to_Reference.notna()]
-        check(numeric.Quantification_Status.eq('supported').all(), 'Invalid quantitative status has numeric ratio')
+        check(numeric.Quantification_Status.isin(VALID_DENSITY_STATUSES).all(), 'Invalid quantitative status has numeric ratio')
+        weak = numeric.loc[numeric.Quantification_Status.eq(CONDITIONAL_AREA_STATUS)]
+        check(weak.Element_Status.eq('tentative').all() and np.isfinite(weak.Uncertainty_percent).all(),
+              'Conditional weak-peak ratio lacks tentative identity or a finite uncertainty')
         check((numeric.Relative_to_Reference>0).all(), 'Reported numeric ratio is nonpositive')
         if includes_pending:
             check(numeric.loc[numeric.Element.isin(possible), 'Quality_Flags']

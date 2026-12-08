@@ -12,6 +12,7 @@ import pytest
 from xrf_analyzer.batch import format_density_summary, run_batch
 from xrf_analyzer.config import AnalysisConfig
 from xrf_analyzer.pipeline import analyze
+from xrf_analyzer.quantification import CONDITIONAL_AREA_STATUS
 from xrf_analyzer.visualization import make_elements_plot, make_plots
 
 
@@ -22,7 +23,8 @@ def test_summary_table_includes_density_and_both_uncertainties():
              {'Spectrum_File':'sample.mca','Element':'Ni','Element_Status':'supported',
               'Relative_to_Reference':.2,'Reference_Element':'Fe','Uncertainty_percent':None},
              {'Spectrum_File':'sample.mca','Element':'Cr','Element_Status':'tentative',
-              'Relative_to_Reference':.25,'Reference_Element':'Fe','Uncertainty_percent':10.},
+              'Relative_to_Reference':.25,'Reference_Element':'Fe','Uncertainty_percent':10.,
+              'Quantification_Status':CONDITIONAL_AREA_STATUS},
              {'Spectrum_File':'sample.mca','Element':'Pm','Element_Status':'ambiguous',
               'Relative_to_Reference':None,'Reference_Element':'Fe'}]
     lines=format_density_summary(samples,records).splitlines()
@@ -33,7 +35,7 @@ def test_summary_table_includes_density_and_both_uncertainties():
     assert [re.split(r' {2,}', row) for row in lines[3:-1]] == [
         ['Fe', '确定', '1.0', '± 0', '0.00%'],
         ['Ni', '确定', '0.2', '暂不可估计', '暂不可估计'],
-        ['Cr', '待定', '0.25', '± 0.025', '10.00%'],
+        ['Cr', '待定（弱峰）', '0.25', '± 0.025', '10.00%'],
         ['Pm', '待定', '暂不可估计', '暂不可估计', '暂不可估计'],
     ]
 
