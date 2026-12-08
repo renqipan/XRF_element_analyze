@@ -1,0 +1,35 @@
+name: Batch launcher
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  launcher:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Test the batch script with the project virtual environment
+        run: |
+          python -m venv .venv
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            venv_python=./.venv/Scripts/python.exe
+          else
+            venv_python=./.venv/bin/python
+          fi
+          "$venv_python" -m pip install -e '.[test]'
+          ./analyze_all_spectrums.sh --help
+          "$venv_python" -m pytest -q tests/test_batch_directory.py -k test_shell_runs_from_other_directory_and_forwards_options
