@@ -87,11 +87,19 @@ def estimate_covariance(fit):
 
 
 def ratio_interval(q, cov, i, ref):
+    """Return the ratio and propagated error, using the reference's own error on its row."""
     if i == ref:
-        return 1., 0., 1., 1.
-    ratio = q[i]/q[ref]
-    variance = (cov[i, i] + ratio**2*cov[ref, ref] - 2*ratio*cov[i, ref]) / q[ref]**2
-    if not np.isfinite(variance) or variance < -1e-12:
-        return ratio, None, None, None
-    sigma = np.sqrt(max(0, variance))
+        ratio = 1.
+        mean, variance = q[ref], cov[ref, ref]
+        if not (np.isfinite(mean) and mean > 0 and np.isfinite(variance) and variance > 0):
+            return ratio, None, None, None
+        sigma = np.sqrt(variance)/mean
+        if not (np.isfinite(sigma) and sigma > 0):
+            return ratio, None, None, None
+    else:
+        ratio = q[i]/q[ref]
+        variance = (cov[i, i] + ratio**2*cov[ref, ref] - 2*ratio*cov[i, ref]) / q[ref]**2
+        if not np.isfinite(variance) or variance < -1e-12:
+            return ratio, None, None, None
+        sigma = np.sqrt(max(0, variance))
     return ratio, 100*sigma/ratio, max(0, ratio-1.96*sigma), ratio+1.96*sigma

@@ -10,7 +10,7 @@ from xrf_analyzer.config import AnalysisConfig
 from xrf_analyzer.local_quantification import fit_local_quantification
 from xrf_analyzer.quantification import compute_relative_areal_density
 from xrf_analyzer.response import gaussian_response, sigma_kev
-from xrf_analyzer.uncertainty import estimate_covariance
+from xrf_analyzer.uncertainty import estimate_covariance, ratio_interval
 
 
 def _fit(jacobian, alpha=1., fixed_alpha=False):
@@ -23,6 +23,20 @@ def _fit(jacobian, alpha=1., fixed_alpha=False):
         q=np.array([100.]), success=True, response_at_boundary=False,
         background_scale=alpha, background_scale_index=2,
     )
+
+
+def test_ratio_interval_uses_reference_own_error_and_preserves_covariance_for_other_ratios():
+    q = np.array([20., 100.])
+    covariance = np.array([[9., 12.], [12., 64.]])
+    assert ratio_interval(q, covariance, 1, 1) == pytest.approx((1., 8., 1.-1.96*.08, 1.+1.96*.08))
+    error = np.sqrt(9. + .2**2*64. - 2*.2*12.)/100.
+    assert ratio_interval(q, covariance, 0, 1) == pytest.approx(
+        (.2, 100*error/.2, .2-1.96*error, .2+1.96*error))
+
+
+@pytest.mark.parametrize('variance', [0., np.nan])
+def test_reference_with_no_usable_variance_has_no_reported_error(variance):
+    assert ratio_interval(np.array([100.]), np.array([[variance]]), 0, 0) == (1., None, None, None)
 
 
 def test_fixed_background_scale_has_zero_error_and_reduced_information():

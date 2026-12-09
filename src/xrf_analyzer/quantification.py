@@ -6,6 +6,7 @@ from .uncertainty import ratio_interval
 
 CONDITIONAL_AREA_STATUS = 'conditional_low_significance_estimate'
 VALID_DENSITY_STATUSES = {'supported', CONDITIONAL_AREA_STATUS}
+REFERENCE_ERROR_FLAG = '; reference_standard_error_normalized_by_own_estimate'
 
 DENSITY_COLUMNS = ['Z', 'Element', 'Element_Status', 'q_Fit', 'Relative_to_Reference',
                    'Fraction_among_Reported_Elements', 'Uncertainty_percent', 'CI95_Low', 'CI95_High',
@@ -41,7 +42,8 @@ def compute_relative_areal_density(identification, reference_element=None, local
         rows.append([c.Z, c.Element, c.Status, c.q_Fit, ratio, fraction, uncertainty, low, high,
                      reference_element if valid_ref else None, True,
                      'apparent_relative_areal_density; statistical_only; fixed_branch_ratios; '
-                     + ('reported_elements_only' if c.Element in supported else 'excluded_from_fraction_denominator; upper_limit_not_estimable_without_profile_or_bootstrap'),
+                     + ('reported_elements_only' if c.Element in supported else 'excluded_from_fraction_denominator; upper_limit_not_estimable_without_profile_or_bootstrap')
+                     + (REFERENCE_ERROR_FLAG if valid_ref and c.Element == reference_element else ''),
                      c.q_Std, c.Upper95_q, c.Quantification_Status,
                      None, None, None, None, 'global-template', c.Quantification_Status,
                      c.q_Std, 'Global fixed-branch template; q_Fit is the quantitative scale', None])
@@ -104,6 +106,8 @@ def _area_density(identification, local, reference_element):
             flags += '; conditional_on_pending_element_identity'
         if valid_reference and reference_element not in confirmed:
             flags += '; conditional_on_pending_reference_identity'
+        if valid_reference and candidate.Element == reference_element:
+            flags += REFERENCE_ERROR_FLAG
         if status == CONDITIONAL_AREA_STATUS:
             flags += '; low_significance_peak; approximate_uncertainty'
         if conditional_reference:

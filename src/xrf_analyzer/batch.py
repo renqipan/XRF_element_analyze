@@ -34,8 +34,8 @@ ALL_DENSITY_COLUMNS = PREFIX_COLUMNS + DENSITY_COLUMNS + TAIL_COLUMNS
 SUMMARY_COLUMNS = ['Spectrum_File', 'Sample_ID', 'Fit_Status', 'Analysis_Status',
                    'Supported_Elements', 'Possible_Elements', 'Quantitative_Interpretation_Valid',
                    'Failure_Reason', 'Warnings', 'Spectrum_Fit_Image', 'Sample_Output_Directory']
-DENSITY_TABLE_HEADERS = ('元素', '状态', '相对比值', '误差 (1σ)', '相对误差 (%)')
-DENSITY_TEXT_FORMAT = 'UTF-8 BOM; element lists and a five-column table per spectrum'
+DENSITY_TABLE_HEADERS = ('元素', '状态', '相对比值', '误差 (1σ)')
+DENSITY_TEXT_FORMAT = 'UTF-8 BOM; element lists and a four-column table per spectrum'
 
 
 def discover_spectra(input_dir):
@@ -75,13 +75,16 @@ def _display_width(text):
     return sum(2 if east_asian_width(char) in ('F', 'W') else 1 for char in text)
 
 
-def format_density_summary(samples, records):
-    """Render identification lists and an aligned table for each input spectrum."""
+def format_density_summary(samples, records, *, include_relative_error=False):
+    """Render each spectrum's table, with a percent column for historical audits."""
+    headers = DENSITY_TABLE_HEADERS + (('相对误差 (%)',) if include_relative_error else ())
+    value_count = len(headers) - 2
     by_spectrum = defaultdict(list)
     for record in records:
         if record.get('Element'):
             status = '确定' if record['Element_Status'] == 'supported' else '待定'
-            by_spectrum[record['Spectrum_File']].append((record['Element'], status, *_density_values(record)))
+            values = _density_values(record)
+            by_spectrum[record['Spectrum_File']].append((record['Element'], status, *values[:value_count]))
 
     lines = []
     for sample in samples:
@@ -97,8 +100,8 @@ def format_density_summary(samples, records):
         rows = by_spectrum[filename]
         if not rows:
             status = '分析失败' if failed else '无报告元素'
-            rows = [('—', status, '—', '—', '—')]
-        table = [DENSITY_TABLE_HEADERS, *rows]
+            rows = [('—', status, *(['—'] * value_count))]
+        table = [headers, *rows]
         widths = [max(map(_display_width, column)) for column in zip(*table)]
         for index, row in enumerate(table):
             lines.append('  '.join(cell+' '*(width-_display_width(cell)) for cell, width in zip(row, widths)).rstrip())

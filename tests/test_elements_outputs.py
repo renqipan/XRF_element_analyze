@@ -16,10 +16,10 @@ from xrf_analyzer.quantification import CONDITIONAL_AREA_STATUS
 from xrf_analyzer.visualization import make_elements_plot, make_plots
 
 
-def test_summary_table_includes_density_and_both_uncertainties():
+def test_summary_table_includes_density_and_absolute_uncertainty():
     samples=[{'Spectrum_File':'sample.mca','Fit_Status':'success','Supported_Elements':'Fe,Ni','Possible_Elements':'Cr,Pm'}]
     records=[{'Spectrum_File':'sample.mca','Element':'Fe','Element_Status':'supported',
-              'Relative_to_Reference':1.,'Reference_Element':'Fe','Uncertainty_percent':0.},
+              'Relative_to_Reference':1.,'Reference_Element':'Fe','Uncertainty_percent':4.},
              {'Spectrum_File':'sample.mca','Element':'Ni','Element_Status':'supported',
               'Relative_to_Reference':.2,'Reference_Element':'Fe','Uncertainty_percent':None},
              {'Spectrum_File':'sample.mca','Element':'Cr','Element_Status':'tentative',
@@ -30,13 +30,13 @@ def test_summary_table_includes_density_and_both_uncertainties():
     lines=format_density_summary(samples,records).splitlines()
     assert lines[:3] == ['文件名：sample.mca', '确定存在的元素：Fe, Ni', '其他可能存在的元素：Cr, Pm']
     assert lines[-1] == ''
-    assert re.split(r' {2,}', lines[3]) == ['元素', '状态', '相对比值', '误差 (1σ)', '相对误差 (%)']
-    assert len(lines[4].split()) == 5 and set(lines[4]) == {'-', ' '}
+    assert re.split(r' {2,}', lines[3]) == ['元素', '状态', '相对比值', '误差 (1σ)']
+    assert len(lines[4].split()) == 4 and set(lines[4]) == {'-', ' '}
     assert [re.split(r' {2,}', row) for row in lines[5:-1]] == [
-        ['Fe', '确定', '1.0', '± 0', '0.00%'],
-        ['Ni', '确定', '0.2', '暂不可估计', '暂不可估计'],
-        ['Cr', '待定', '0.25', '± 0.025', '10.00%'],
-        ['Pm', '待定', '暂不可估计', '暂不可估计', '暂不可估计'],
+        ['Fe', '确定', '1.0', '± 0.04'],
+        ['Ni', '确定', '0.2', '暂不可估计'],
+        ['Cr', '待定', '0.25', '± 0.025'],
+        ['Pm', '待定', '暂不可估计', '暂不可估计'],
     ]
 
 

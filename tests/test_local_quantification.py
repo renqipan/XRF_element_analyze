@@ -259,6 +259,7 @@ def test_reported_pending_peak_uses_net_area_even_with_zero_global_fit():
     assert zinc.Element_Status == 'tentative' and zinc.q_Fit == 0.
     assert zinc.q_Area == pytest.approx(zinc.Area_Counts/zinc.Sensitivity_Sum)
     assert zinc.Relative_to_Reference == 1.
+    assert zinc.Uncertainty_percent == pytest.approx(100*zinc.q_Std/zinc.q_Area)
     assert zinc.Fraction_among_Reported_Elements == pytest.approx(.6, rel=.08)
     assert 'conditional_on_pending_element_identity' in zinc.Quality_Flags
     assert density.set_index('Element').loc['Fe', 'Relative_to_Reference'] == pytest.approx(2/3, rel=.08)
@@ -281,6 +282,8 @@ def test_global_template_uses_largest_scale_as_auto_reference():
     density, reference = compute_relative_areal_density(identification)
     assert reference['Element'] == 'Zn'
     assert density.Relative_to_Reference.tolist() == pytest.approx([2/3, 1.])
+    expected_error = np.sqrt(5.**2 + (2/3)**2*50.**2)/750.
+    assert density.Uncertainty_percent.tolist() == pytest.approx([100*expected_error/(2/3), 100*50./750.])
 
 
 def test_fit_arrays_are_reviewable_and_add_up_to_total_model():

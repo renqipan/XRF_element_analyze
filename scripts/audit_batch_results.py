@@ -80,11 +80,14 @@ def main(root):
     actual = (out/'relative_areal_density_all.txt').read_text(encoding='utf-8-sig')
     text_format = manifest.get('text_format', '')
     has_old_tables = text_format == 'UTF-8 BOM; one five-column table per spectrum'
-    has_tables = text_format == DENSITY_TEXT_FORMAT or has_old_tables
+    has_percent_column = has_old_tables or text_format == 'UTF-8 BOM; element lists and a five-column table per spectrum'
+    current_format = text_format == DENSITY_TEXT_FORMAT
+    has_tables = current_format or has_percent_column
     has_uncertainties = 'five content lines' in text_format
     has_confirmed_lines = has_uncertainties or 'four content lines' in text_format
     if has_tables:
-        expected = format_density_summary(manifest['samples'], detail['records'])
+        expected = format_density_summary(manifest['samples'], detail['records'],
+                                          include_relative_error=has_percent_column)
         if has_old_tables:
             expected = ''.join(line for line in expected.splitlines(keepends=True)
                                if not line.startswith(('确定存在的元素：', '其他可能存在的元素：')))
@@ -185,6 +188,16 @@ def main(root):
             check(np.isclose(numeric.Fraction_among_Reported_Elements.sum(),1.), 'Reported fractions do not sum to 1')
             if (has_tables or has_confirmed_lines) and summary['parameters'].get('reference_element') is None:
                 check(numeric.Relative_to_Reference.max()==1., 'Largest automatic ratio is not 1.0')
+            if current_format:
+                reference_rows = numeric.loc[numeric.Element.eq(summary['reference']['Element'])]
+                check(len(reference_rows) == 1, 'Expected one normalization reference')
+                if len(reference_rows) == 1:
+                    ref = reference_rows.iloc[0]
+                    scale = ref.q_Area if ref.Quantification_Method == 'local-peaks' else ref.q_Fit
+                    sigma = ref.q_Std/scale if (np.isfinite(scale) and scale > 0. and
+                                              np.isfinite(ref.q_Std) and ref.q_Std > 0.) else np.nan
+                    check(ref.Relative_to_Reference == 1. and np.isclose(ref.Uncertainty_percent/100., sigma, equal_nan=True),
+                          'Reference error differs from its own normalized standard error')
         if not summary['quantitative_interpretation_valid']:
             check(density.Relative_to_Reference.isna().all(), 'Invalid quantitative sample has numeric ratios')
         for _, row in density.iterrows():
