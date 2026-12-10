@@ -197,6 +197,6 @@ A为该组完整净面积，rho为质量面密度，C包含公共入射通量、
 
 ## 简洁交付格式
 
-批量 `relative_areal_density_all.txt` 按能谱分组。文件名后分两行列出确定存在的元素和其他可能存在的元素，随后显示包含元素、状态、相对比值和误差 (1σ) 的四列表格。参考元素显示为 1.0，其误差为自身标准误差除以自身估计值。绝对标准误差可由 `density_details.json` 中的比值绝对值乘以 `Uncertainty_percent / 100` 复算。
+批量 `relative_areal_density_all.txt` 按能谱分组。文件名后分两行列出确定存在的元素和其他可能存在的元素，随后显示包含元素、状态、相对比值和误差 (1σ) 的四列表格。表格按相对比值降序排列，暂不可估计的行放在表末。参考元素显示为 1.0，其误差为自身标准误差除以自身估计值。绝对标准误差可由 `density_details.json` 中的比值绝对值乘以 `Uncertainty_percent / 100` 复算。
 
 单谱新增`name_elements.png`，仅绘制Observed raw count与由实测峰匹配和拟合贡献共同支持的元素标签。批量根目录复制该图，不再复制带MCA扩展名的spectrum_fit图；完整诊断图留在逐谱子目录。若同stem的MCA/CSV并存，分别用elements_mca/、elements_csv/子目录，保持图片名仍为name_elements.png。

@@ -316,7 +316,7 @@ Ca诊断另有`calcium_analysis.json`及适用时的`calcium_region.png`。其�
 
 - `spectra/<完整谱文件名>/`：各样品完整报告。
 - 根目录`<stem>_elements.png`：简洁元素图；同stem输入使用独立子目录避免覆盖。
-- `relative_areal_density_all.txt` 为 UTF-8 BOM 文本。每份能谱先列出文件名，接着分两行列出「确定存在的元素」和「其他可能存在的元素」。随后按元素逐行输出四列，依次为元素、状态、相对比值和误差 (1σ)。各份能谱之间留一空行。
+- `relative_areal_density_all.txt` 为 UTF-8 BOM 文本。每份能谱先列出文件名，接着分两行列出「确定存在的元素」和「其他可能存在的元素」。表格包含元素、状态、相对比值和误差 (1σ) 四列，按相对比值从高到低排列，暂不可估计的元素排在表末。各份能谱之间留一空行。
 - `density_details.json`：机器可读数值、误差、方法与失败原因。
 - `batch_summary.txt`：每样品一行的摘要。
 - `batch_manifest.json`：输入哈希、参数、进度及逐样品结果。

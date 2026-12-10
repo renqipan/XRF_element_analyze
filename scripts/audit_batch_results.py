@@ -81,13 +81,14 @@ def main(root):
     text_format = manifest.get('text_format', '')
     has_old_tables = text_format == 'UTF-8 BOM; one five-column table per spectrum'
     has_percent_column = has_old_tables or text_format == 'UTF-8 BOM; element lists and a five-column table per spectrum'
+    has_unsorted_four_columns = text_format == 'UTF-8 BOM; element lists and a four-column table per spectrum'
     current_format = text_format == DENSITY_TEXT_FORMAT
-    has_tables = current_format or has_percent_column
+    has_tables = current_format or has_percent_column or has_unsorted_four_columns
     has_uncertainties = 'five content lines' in text_format
     has_confirmed_lines = has_uncertainties or 'four content lines' in text_format
     if has_tables:
         expected = format_density_summary(manifest['samples'], detail['records'],
-                                          include_relative_error=has_percent_column)
+                                          include_relative_error=has_percent_column, sort_by_ratio=current_format)
         if has_old_tables:
             expected = ''.join(line for line in expected.splitlines(keepends=True)
                                if not line.startswith(('确定存在的元素：', '其他可能存在的元素：')))
@@ -188,7 +189,7 @@ def main(root):
             check(np.isclose(numeric.Fraction_among_Reported_Elements.sum(),1.), 'Reported fractions do not sum to 1')
             if (has_tables or has_confirmed_lines) and summary['parameters'].get('reference_element') is None:
                 check(numeric.Relative_to_Reference.max()==1., 'Largest automatic ratio is not 1.0')
-            if current_format:
+            if current_format or has_unsorted_four_columns:
                 reference_rows = numeric.loc[numeric.Element.eq(summary['reference']['Element'])]
                 check(len(reference_rows) == 1, 'Expected one normalization reference')
                 if len(reference_rows) == 1:

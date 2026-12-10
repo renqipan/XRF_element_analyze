@@ -35,7 +35,7 @@ SUMMARY_COLUMNS = ['Spectrum_File', 'Sample_ID', 'Fit_Status', 'Analysis_Status'
                    'Supported_Elements', 'Possible_Elements', 'Quantitative_Interpretation_Valid',
                    'Failure_Reason', 'Warnings', 'Spectrum_Fit_Image', 'Sample_Output_Directory']
 DENSITY_TABLE_HEADERS = ('元素', '状态', '相对比值', '误差 (1σ)')
-DENSITY_TEXT_FORMAT = 'UTF-8 BOM; element lists and a four-column table per spectrum'
+DENSITY_TEXT_FORMAT = 'UTF-8 BOM; element lists and a four-column table per spectrum sorted by descending ratio'
 
 
 def discover_spectra(input_dir):
@@ -75,16 +75,19 @@ def _display_width(text):
     return sum(2 if east_asian_width(char) in ('F', 'W') else 1 for char in text)
 
 
-def format_density_summary(samples, records, *, include_relative_error=False):
-    """Render each spectrum's table, with a percent column for historical audits."""
+def _ratio_sort_key(record):
+    ratio = record.get('Relative_to_Reference')
+    return -ratio if pd.notna(ratio) and isfinite(ratio) else float('inf')
+
+
+def format_density_summary(samples, records, *, include_relative_error=False, sort_by_ratio=True):
+    """Render each spectrum's table, with historical layout options for audits."""
     headers = DENSITY_TABLE_HEADERS + (('相对误差 (%)',) if include_relative_error else ())
     value_count = len(headers) - 2
     by_spectrum = defaultdict(list)
     for record in records:
         if record.get('Element'):
-            status = '确定' if record['Element_Status'] == 'supported' else '待定'
-            values = _density_values(record)
-            by_spectrum[record['Spectrum_File']].append((record['Element'], status, *values[:value_count]))
+            by_spectrum[record['Spectrum_File']].append(record)
 
     lines = []
     for sample in samples:
@@ -97,7 +100,14 @@ def format_density_summary(samples, records, *, include_relative_error=False):
             elements = ', '.join(symbol for symbol in symbols if symbol)
             lines.append(f'{label}：{elements or missing}')
 
-        rows = by_spectrum[filename]
+        spectrum_records = by_spectrum[filename]
+        if sort_by_ratio:
+            spectrum_records.sort(key=_ratio_sort_key)
+        rows = [
+            (record['Element'], '确定' if record['Element_Status'] == 'supported' else '待定',
+             *_density_values(record)[:value_count])
+            for record in spectrum_records
+        ]
         if not rows:
             status = '分析失败' if failed else '无报告元素'
             rows = [('—', status, *(['—'] * value_count))]

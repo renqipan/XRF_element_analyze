@@ -12,6 +12,11 @@ import re
 import pandas as pd
 
 
+def _element_list(line):
+    values = line.split('：', 1)[1].strip()
+    return [] if values in ('无', '无法判定') else [symbol.strip() for symbol in values.split(',')]
+
+
 def read_summary(path):
     text = Path(path).read_text(encoding='utf-8-sig')
     lines = text.splitlines()
@@ -20,14 +25,18 @@ def read_summary(path):
         result = {}
         for block in text.strip('\n').split('\n\n'):
             block_lines = block.splitlines()
-            filename = block_lines[0]
+            filename = block_lines[0].split('：', 1)[1]
+            if table_start == 3:
+                result[filename] = {'supported': _element_list(block_lines[1]),
+                                    'possible': _element_list(block_lines[2])}
+                continue
             rows = block_lines[table_start+2:]
             elements = {'supported': [], 'possible': []}
             for row in rows:
                 symbol, status, _ = row.split(maxsplit=2)
                 if status in ('确定', '待定', '待定（弱峰）'):
                     elements['supported' if status == '确定' else 'possible'].append(symbol)
-            result[filename.split('：', 1)[1]] = elements
+            result[filename] = elements
         return result
     has_confirmed_line = len(lines) > 1 and lines[1].startswith('确定存在的元素：')
     has_uncertainties = len(lines) > 4 and lines[4].startswith('报告元素的相对质量面密度比值误差')
@@ -38,10 +47,9 @@ def read_summary(path):
     for i in range(0, len(lines), block_size):
         name = lines[i].split('：', 1)[1]
         confirmed = lines[i+1].split('：', 1)[1]
-        pending = lines[i+2].split('：', 1)[1].strip()
         result[name] = {
             'supported': re.findall(r'\b[A-Z][a-z]?\b' if has_confirmed_line else r'\b([A-Z][a-z]?)=', confirmed),
-            'possible': [] if pending in ('无', '无法判定') else [s.strip() for s in pending.split(',')],
+            'possible': _element_list(lines[i+2]),
         }
     return result
 

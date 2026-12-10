@@ -17,24 +17,27 @@ from xrf_analyzer.visualization import make_elements_plot, make_plots
 
 
 def test_summary_table_includes_density_and_absolute_uncertainty():
-    samples=[{'Spectrum_File':'sample.mca','Fit_Status':'success','Supported_Elements':'Fe,Ni','Possible_Elements':'Cr,Pm'}]
-    records=[{'Spectrum_File':'sample.mca','Element':'Fe','Element_Status':'supported',
+    samples=[{'Spectrum_File':'sample.mca','Fit_Status':'success','Supported_Elements':'Fe,Ni,Cu','Possible_Elements':'Cr,Pm'}]
+    records=[{'Spectrum_File':'sample.mca','Element':'Pm','Element_Status':'ambiguous',
+              'Relative_to_Reference':None,'Reference_Element':'Fe'},
+             {'Spectrum_File':'sample.mca','Element':'Fe','Element_Status':'supported',
               'Relative_to_Reference':1.,'Reference_Element':'Fe','Uncertainty_percent':4.},
              {'Spectrum_File':'sample.mca','Element':'Ni','Element_Status':'supported',
-              'Relative_to_Reference':.2,'Reference_Element':'Fe','Uncertainty_percent':None},
+              'Relative_to_Reference':.25,'Reference_Element':'Fe','Uncertainty_percent':None},
              {'Spectrum_File':'sample.mca','Element':'Cr','Element_Status':'tentative',
               'Relative_to_Reference':.25,'Reference_Element':'Fe','Uncertainty_percent':10.,
               'Quantification_Status':CONDITIONAL_AREA_STATUS},
-             {'Spectrum_File':'sample.mca','Element':'Pm','Element_Status':'ambiguous',
-              'Relative_to_Reference':None,'Reference_Element':'Fe'}]
+             {'Spectrum_File':'sample.mca','Element':'Cu','Element_Status':'supported',
+              'Relative_to_Reference':.25000001,'Reference_Element':'Fe','Uncertainty_percent':4.}]
     lines=format_density_summary(samples,records).splitlines()
-    assert lines[:3] == ['文件名：sample.mca', '确定存在的元素：Fe, Ni', '其他可能存在的元素：Cr, Pm']
+    assert lines[:3] == ['文件名：sample.mca', '确定存在的元素：Fe, Ni, Cu', '其他可能存在的元素：Cr, Pm']
     assert lines[-1] == ''
     assert re.split(r' {2,}', lines[3]) == ['元素', '状态', '相对比值', '误差 (1σ)']
     assert len(lines[4].split()) == 4 and set(lines[4]) == {'-', ' '}
     assert [re.split(r' {2,}', row) for row in lines[5:-1]] == [
         ['Fe', '确定', '1.0', '± 0.04'],
-        ['Ni', '确定', '0.2', '暂不可估计'],
+        ['Cu', '确定', '0.25', '± 0.01'],
+        ['Ni', '确定', '0.25', '暂不可估计'],
         ['Cr', '待定', '0.25', '± 0.025'],
         ['Pm', '待定', '暂不可估计', '暂不可估计'],
     ]
