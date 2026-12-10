@@ -1,4 +1,4 @@
-"""Sequential directory analysis with per-sample output and one density TXT.
+"""Sequential directory analysis with per-sample and aggregate density reports.
 
 The long-format density table contains reported-element rows, including pending
 identities. Explicit failure and no-element rows retain the other samples.
@@ -36,6 +36,7 @@ SUMMARY_COLUMNS = ['Spectrum_File', 'Sample_ID', 'Fit_Status', 'Analysis_Status'
                    'Failure_Reason', 'Warnings', 'Spectrum_Fit_Image', 'Sample_Output_Directory']
 DENSITY_TABLE_HEADERS = ('元素', '状态', '相对比值', '误差 (1σ)')
 DENSITY_TEXT_FORMAT = 'UTF-8 BOM; element lists and a four-column table per spectrum sorted by descending ratio'
+MAX_SPECTRUM_COMPARISON_FILE = 'compare_max_spectrums.txt'
 
 
 def discover_spectra(input_dir):
@@ -121,9 +122,34 @@ def format_density_summary(samples, records, *, include_relative_error=False, so
     return '\n'.join(lines)+'\n' if lines else ''
 
 
-def _write_density_summary(path,samples,records):
-    temporary=path.with_name(path.name+'.tmp')
-    temporary.write_text(format_density_summary(samples,records),encoding='utf-8-sig')
+def format_max_spectrum_comparison(samples, records):
+    """Report the strongest quantifiable element in each spectrum before normalization."""
+    maxima = {}
+    for record in records:
+        # A valid fraction indicates eligibility even if the requested reference is unavailable.
+        fraction = record.get('Fraction_among_Reported_Elements')
+        if pd.isna(fraction) or not isfinite(fraction) or fraction <= 0:
+            continue
+        scale_column = 'q_Fit' if record['Quantification_Method'] == 'global-template' else 'q_Area'
+        scale = record.get(scale_column)
+        if pd.isna(scale) or not isfinite(scale) or scale <= 0:
+            continue
+        filename = record['Spectrum_File']
+        if filename not in maxima or scale > maxima[filename][1]:
+            maxima[filename] = (record['Element'], float(scale))
+
+    lines = ['| 文件名 | 最大面密度元素 | 面密度相对值 |', '| --- | --- | --- |']
+    for sample in samples:
+        filename = sample['Spectrum_File']
+        element, scale = maxima.get(filename, ('—', '暂不可估计'))
+        filename_cell = ' '.join(filename.splitlines()).replace('|', r'\|')
+        lines.append(f'| {filename_cell} | {element} | {scale} |')
+    return '\n'.join(lines) + '\n'
+
+
+def _write_summary_text(path, report):
+    temporary = path.with_name(path.name + '.tmp')
+    temporary.write_text(report, encoding='utf-8-sig')
     temporary.replace(path)
 
 
@@ -166,6 +192,7 @@ def run_batch(input_dir, output_dir, calibration, sensitivity, config=None):
         'failures': 0, 'completed': False,
         'physical_conditions_policy': 'No tube voltage, target, or sensitivity matching inferred from filenames',
         'aggregate_density_txt': 'relative_areal_density_all.txt', 'sample_summary_txt': 'batch_summary.txt',
+        'max_spectrum_comparison_txt': MAX_SPECTRUM_COMPARISON_FILE,
         'text_format': DENSITY_TEXT_FORMAT,
         'density_details_json': 'density_details.json',
         'samples': sample_rows,
@@ -259,7 +286,8 @@ def run_batch(input_dir, output_dir, calibration, sensitivity, config=None):
                                 'Supported_Elements': '', 'Possible_Elements': '',
                                 'Quantitative_Interpretation_Valid': False, **tail})
         manifest.update(processed_samples=index, failures=failures, elapsed_seconds=time.monotonic()-started)
-        _write_density_summary(out/'relative_areal_density_all.txt',sample_rows,density_rows)
+        _write_summary_text(out/'relative_areal_density_all.txt', format_density_summary(sample_rows, density_rows))
+        _write_summary_text(out/MAX_SPECTRUM_COMPARISON_FILE, format_max_spectrum_comparison(sample_rows, density_rows))
         write_json(out/'density_details.json',{'columns':ALL_DENSITY_COLUMNS,'records':density_rows})
         _atomic_txt(out/'batch_summary.txt', sample_rows, SUMMARY_COLUMNS)
         write_json(out/'batch_manifest.json', manifest)
@@ -267,6 +295,7 @@ def run_batch(input_dir, output_dir, calibration, sensitivity, config=None):
     write_json(out/'batch_manifest.json', manifest)
     print('\n批量处理完成：%d 个样品，%d 个拟合/输入失败。' % (len(files), failures), flush=True)
     print('统一面密度TXT：'+str(out/'relative_areal_density_all.txt'), flush=True)
+    print('跨谱最大面密度对比TXT：'+str(out/MAX_SPECTRUM_COMPARISON_FILE), flush=True)
     print('样品状态TXT：'+str(out/'batch_summary.txt'), flush=True)
     print('“暂不可估计”表示未通过定量质量检查，不代表零含量。', flush=True)
     return manifest

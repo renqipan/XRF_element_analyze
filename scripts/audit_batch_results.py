@@ -10,7 +10,7 @@ import re
 import sys
 import numpy as np
 import pandas as pd
-from xrf_analyzer.batch import DENSITY_TEXT_FORMAT, _density_values, format_density_summary
+from xrf_analyzer.batch import DENSITY_TEXT_FORMAT, _density_values, format_density_summary, format_max_spectrum_comparison
 from xrf_analyzer.element_prior import LANTHANIDE_Z, NOBLE_GAS_REPORTING_Z, NOBLE_GAS_Z, supported_for_reporting
 from xrf_analyzer.quantification import CONDITIONAL_AREA_STATUS, VALID_DENSITY_STATUSES
 
@@ -103,6 +103,9 @@ def main(root):
         lines = actual.splitlines()
         assert len(lines) == block_size*len(samples)
         assert all(line=='' for line in lines[block_size-1::block_size])
+    if comparison_file := manifest.get('max_spectrum_comparison_txt'):
+        actual_comparison = (out/comparison_file).read_text(encoding='utf-8-sig')
+        assert actual_comparison == format_max_spectrum_comparison(manifest['samples'], detail['records'])
     errors, records = [], []
     for _, sample in samples.iterrows():
         name = sample.Spectrum_File

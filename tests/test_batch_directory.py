@@ -6,7 +6,7 @@ import sys
 import numpy as np
 import pandas as pd
 import pytest
-from xrf_analyzer.batch import run_batch, main, discover_spectra
+from xrf_analyzer.batch import discover_spectra, format_max_spectrum_comparison, main, run_batch
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -56,6 +56,15 @@ def test_directory_batch_spaces_case_collisions_and_failure_continuation(synthet
     saved = json.loads((output/'batch_manifest.json').read_text())
     assert saved['failures'] == 1 and saved['parameters']['tube_voltage_kv'] is None
     assert saved['aggregate_density_txt'] == 'relative_areal_density_all.txt'
+    assert saved['max_spectrum_comparison_txt'] == 'compare_max_spectrums.txt'
+    comparison = output/'compare_max_spectrums.txt'
+    assert comparison.read_bytes().startswith(b'\xef\xbb\xbf')
+    assert comparison.read_text(encoding='utf-8-sig').splitlines() == [
+        '| 文件名 | 最大面密度元素 | 面密度相对值 |',
+        '| --- | --- | --- |',
+        '| 00 bad.csv | — | 暂不可估计 |',
+        *(f'| {row.Spectrum_File} | Fe | {row.q_Area} |' for row in valid.itertuples()),
+    ]
     assert not (output/'relative_areal_density_all.csv').exists()
     assert not (output/'batch_summary.csv').exists()
     assert (output/'relative_areal_density_all.txt').read_bytes().startswith(b'\xef\xbb\xbf')
@@ -102,6 +111,30 @@ def test_unsupported_or_unquantifiable_not_replaced_by_zero(synthetic, tmp_path)
     saved = json.loads((output/'spectra/sample_40kv.CSV/fit_summary.json').read_text())
     assert saved['parameters']['tube_voltage_kv'] is None  # Filename is not acquisition metadata.
     assert not pd.read_csv(output/'batch_summary.txt', sep='\t').Quantitative_Interpretation_Valid.any()
+    assert (output/'compare_max_spectrums.txt').read_text(encoding='utf-8-sig').splitlines()[-1] == (
+        '| sample_40kv.CSV | — | 暂不可估计 |'
+    )
+
+
+def test_max_spectrum_comparison_uses_quantitative_scale_without_reference():
+    samples = [{'Spectrum_File': name} for name in ('local.csv', 'global.mca')]
+    local = {'Spectrum_File': 'local.csv', 'Quantification_Method': 'local-peaks'}
+    global_fit = {'Spectrum_File': 'global.mca', 'Quantification_Method': 'global-template'}
+    records = [
+        dict(local, Element='Fe', q_Area=10.0, q_Fit=800.0,
+             Relative_to_Reference=1.0, Fraction_among_Reported_Elements=0.25),
+        dict(local, Element='Cu', Element_Status='tentative', q_Area=30.0, q_Fit=20.0,
+             Relative_to_Reference=3.0, Fraction_among_Reported_Elements=0.75),
+        dict(local, Element='Zn', q_Area=600.0, Fraction_among_Reported_Elements=None),
+        dict(global_fit, Element='Fe', q_Fit=25.0,
+             Relative_to_Reference=None, Fraction_among_Reported_Elements=0.2),
+        dict(global_fit, Element='Pb', q_Fit=100.0,
+             Relative_to_Reference=None, Fraction_among_Reported_Elements=0.8),
+    ]
+    assert format_max_spectrum_comparison(samples, records).splitlines()[2:] == [
+        '| local.csv | Cu | 30.0 |',
+        '| global.mca | Pb | 100.0 |',
+    ]
 
 
 def test_no_supported_rows_still_records_each_sample(synthetic, tmp_path):
@@ -145,6 +178,10 @@ def test_shell_runs_from_other_directory_and_forwards_options(synthetic, tmp_pat
     assert (output/'a sample_elements.png').exists()
     assert '批量处理完成' in result.stdout
     assert '统一面密度TXT' in result.stdout
+    assert 'compare_max_spectrums.txt' in result.stdout
+    assert (output/'compare_max_spectrums.txt').read_text(encoding='utf-8-sig').splitlines()[-1].startswith(
+        '| a sample.csv | Fe | '
+    )
 
 
 def test_empty_missing_and_same_directories_fail_cleanly(tmp_path):
