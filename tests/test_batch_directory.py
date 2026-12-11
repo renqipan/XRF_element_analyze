@@ -61,9 +61,10 @@ def test_directory_batch_spaces_case_collisions_and_failure_continuation(synthet
     assert '|' not in comparison_text and '\t' not in comparison_text
     comparison_header, _, *comparison_rows = comparison_text.splitlines()
     assert comparison_header.split() == ['文件名', '最大质量元素', '质量相对值']
+    batch_max = valid.q_Area.max()
     assert [line.rsplit(maxsplit=2) for line in comparison_rows] == [
         ['00 bad.csv', '—', '暂不可估计'],
-        *([row.Spectrum_File, 'Fe', f'{row.q_Area / 1000:.2f}'] for row in valid.itertuples()),
+        *([row.Spectrum_File, 'Fe', f'{row.q_Area / batch_max:.2f}'] for row in valid.itertuples()),
     ]
     assert (output/'relative_areal_density_all.txt').read_bytes().startswith(b'\xef\xbb\xbf')
     assert set(valid.Ratio_Status) == {'available'}
@@ -114,7 +115,7 @@ def test_unsupported_or_unquantifiable_not_replaced_by_zero(synthetic, tmp_path)
     assert comparison_rows[-1].rsplit(maxsplit=2) == ['sample_40kv.CSV', '—', '暂不可估计']
 
 
-def test_max_spectrum_comparison_uses_quantitative_scale_without_reference():
+def test_max_spectrum_comparison_normalizes_to_batch_max_without_reference():
     samples = [{'Spectrum_File': name} for name in ('local|test.csv', 'global.mca')]
     local = {'Spectrum_File': 'local|test.csv', 'Quantification_Method': 'local-peaks'}
     global_fit = {'Spectrum_File': 'global.mca', 'Quantification_Method': 'global-template'}
@@ -124,15 +125,15 @@ def test_max_spectrum_comparison_uses_quantitative_scale_without_reference():
         dict(local, Element='Cu', Element_Status='tentative', q_Area=30.0, q_Fit=20.0,
              Relative_to_Reference=3.0, Fraction_among_Reported_Elements=0.75),
         dict(local, Element='Zn', q_Area=600.0, Fraction_among_Reported_Elements=None),
-        dict(global_fit, Element='Fe', q_Fit=3086.4175,
+        dict(global_fit, Element='Fe', q_Fit=31.3625,
              Relative_to_Reference=None, Fraction_among_Reported_Elements=0.2),
-        dict(global_fit, Element='Pb', q_Fit=12345.67,
+        dict(global_fit, Element='Pb', q_Fit=125.45,
              Relative_to_Reference=None, Fraction_among_Reported_Elements=0.8),
     ]
     rows = format_max_spectrum_comparison(samples, records).splitlines()[2:]
     assert [line.rsplit(maxsplit=2) for line in rows] == [
-        [r'local\x7ctest.csv', 'Cu', '0.03'],
-        ['global.mca', 'Pb', '12.35'],
+        [r'local\x7ctest.csv', 'Cu', '0.24'],
+        ['global.mca', 'Pb', '1.00'],
     ]
 
 

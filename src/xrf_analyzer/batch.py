@@ -125,7 +125,7 @@ def format_density_summary(samples, records):
 
 
 def format_max_spectrum_comparison(samples, records):
-    """Display the maximum unnormalized estimate per spectrum in thousands."""
+    """Normalize each spectrum's maximum estimate to the batch maximum."""
     maxima = {}
     for record in records:
         # A valid fraction indicates eligibility even if the requested reference is unavailable.
@@ -140,12 +140,13 @@ def format_max_spectrum_comparison(samples, records):
         if filename not in maxima or scale > maxima[filename][1]:
             maxima[filename] = (record['Element'], float(scale))
 
+    batch_max = max((scale for _, scale in maxima.values()), default=1.0)
     rows = []
     for sample in samples:
         filename = sample['Spectrum_File']
         element, scale = maxima.get(filename, ('—', None))
         filename_cell = ' '.join(filename.splitlines()).replace('|', r'\x7c')
-        value = '暂不可估计' if scale is None else f'{scale / 1000:.2f}'
+        value = '暂不可估计' if scale is None else f'{scale / batch_max:.2f}'
         rows.append((filename_cell, element, value))
     lines = _aligned_table_lines(('文件名', '最大质量元素', '质量相对值'), rows)
     return '\n'.join(lines) + '\n'
