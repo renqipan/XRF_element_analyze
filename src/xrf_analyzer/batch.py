@@ -107,6 +107,7 @@ def format_density_summary(samples, records):
             symbols = (symbol.strip() for symbol in sample.get(key, '').split(','))
             elements = ', '.join(symbol for symbol in symbols if symbol)
             lines.append(f'{label}：{elements or missing}')
+        lines.append('')
 
         spectrum_records = by_spectrum[filename]
         spectrum_records.sort(key=_ratio_sort_key)

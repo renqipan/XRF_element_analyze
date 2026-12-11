@@ -32,9 +32,10 @@ def test_summary_table_includes_density_and_absolute_uncertainty():
     lines=format_density_summary(samples,records).splitlines()
     assert lines[:3] == ['文件名：sample.mca', '确定存在的元素：Fe, Ni, Cu', '其他可能存在的元素：Cr, Pm']
     assert lines[-1] == ''
-    assert re.split(r' {2,}', lines[3]) == ['元素', '状态', '质量相对值', '误差 (1σ)']
-    assert len(lines[4].split()) == 4 and set(lines[4]) == {'-', ' '}
-    assert [re.split(r' {2,}', row) for row in lines[5:-1]] == [
+    assert lines[3] == ''
+    assert re.split(r' {2,}', lines[4]) == ['元素', '状态', '质量相对值', '误差 (1σ)']
+    assert len(lines[5].split()) == 4 and set(lines[5]) == {'-', ' '}
+    assert [re.split(r' {2,}', row) for row in lines[6:-1]] == [
         ['Fe', '确定', '1.0', '± 0.04'],
         ['Cu', '确定', '0.25', '± 0.01'],
         ['Ni', '确定', '0.25', '暂不可估计'],

@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import numpy as np
@@ -69,17 +70,18 @@ def test_directory_batch_spaces_case_collisions_and_failure_continuation(synthet
     assert 'Possible_Elements' in aggregate.columns
     text=(output/'relative_areal_density_all.txt').read_text(encoding='utf-8-sig')
     assert text.endswith('\n\n')
-    blocks = [block.splitlines() for block in text.rstrip('\n').split('\n\n')]
+    blocks = [block.splitlines() for block in re.split(r'\n\n(?=文件名：)', text.rstrip('\n'))]
     assert len(blocks) == 4
-    assert all(len(block) == 6 for block in blocks)
+    assert all(len(block) == 7 for block in blocks)
     assert {block[0] for block in blocks} == {'文件名：'+name for name in summary.Spectrum_File}
     assert blocks[0][1:3] == ['确定存在的元素：无法判定', '其他可能存在的元素：无法判定']
     assert all(block[1:3] == ['确定存在的元素：Fe', '其他可能存在的元素：无'] for block in blocks[1:])
-    assert all(block[3].split() == ['元素', '状态', '质量相对值', '误差', '(1σ)'] for block in blocks)
-    assert blocks[0][5].split() == ['—', '分析失败', '—', '—']
+    assert all(block[3] == '' for block in blocks)
+    assert all(block[4].split() == ['元素', '状态', '质量相对值', '误差', '(1σ)'] for block in blocks)
+    assert blocks[0][6].split() == ['—', '分析失败', '—', '—']
     for block in blocks[1:]:
         reference = valid.loc[valid.Spectrum_File == block[0].split('：', 1)[1]].iloc[0]
-        *values, error = block[5].split()
+        *values, error = block[6].split()
         assert values == ['Fe', '确定', '1.0', '±']
         assert float(error) > 0.
         assert float(error) == pytest.approx(reference.q_Std/reference.q_Area, rel=5e-6)

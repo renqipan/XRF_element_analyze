@@ -20,13 +20,13 @@ def _element_list(line):
 def read_summary(path):
     text = Path(path).read_text(encoding='utf-8-sig')
     lines = text.splitlines()
-    table_start = next((i for i in (1, 3) if len(lines) > i and lines[i].startswith('元素  ')), None)
+    table_start = next((i for i in (1, 3, 4) if len(lines) > i and lines[i].startswith('元素  ')), None)
     if table_start is not None:
         result = {}
-        for block in text.strip('\n').split('\n\n'):
+        for block in re.split(r'\n\n(?=文件名：)', text.strip('\n')):
             block_lines = block.splitlines()
             filename = block_lines[0].split('：', 1)[1]
-            if table_start == 3:
+            if table_start in (3, 4):
                 result[filename] = {'supported': _element_list(block_lines[1]),
                                     'possible': _element_list(block_lines[2])}
                 continue
