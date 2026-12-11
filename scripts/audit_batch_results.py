@@ -1,16 +1,15 @@
 """Read-only report audit: python scripts/audit_batch_results.py XRF_Analyze_results.
 
-Checks every completed sample in a batch. This validates file consistency and
-quantitative gating, not the correctness of an unknown sample's composition.
+Checks file consistency and quantitative gating for every completed sample in
+a batch produced by the current analyzer.
 """
 from pathlib import Path
 import hashlib
 import json
-import re
 import sys
 import numpy as np
 import pandas as pd
-from xrf_analyzer.batch import DENSITY_TEXT_FORMAT, _density_values, format_density_summary, format_max_spectrum_comparison
+from xrf_analyzer.batch import format_density_summary, format_max_spectrum_comparison
 from xrf_analyzer.element_prior import LANTHANIDE_Z, NOBLE_GAS_REPORTING_Z, NOBLE_GAS_Z, supported_for_reporting
 from xrf_analyzer.quantification import CONDITIONAL_AREA_STATUS, VALID_DENSITY_STATUSES
 
@@ -24,53 +23,6 @@ def same_value(a, b):
     return str(a) == str(b)
 
 
-def _legacy_density_summary(samples, records, include_errors):
-    """Rebuild archived five- and six-line reports for exact comparison."""
-    lines = []
-    for sample in samples:
-        ratios, errors, references = [], [], set()
-        filename = sample['Spectrum_File']
-        for row in records:
-            if row['Spectrum_File'] != filename or not row.get('Element'):
-                continue
-            mean, error, _ = _density_values(row)
-            if error.startswith('± '):
-                error = error[2:]
-            if mean != '暂不可估计' and row.get('Reference_Element'):
-                references.add(str(row['Reference_Element']))
-            status = '' if row['Element_Status'] == 'supported' else '（待定）'
-            ratios.append(f"{row['Element']}{status}={mean}")
-            errors.append(f"{row['Element']} {mean} (+- {error})")
-        failed = sample['Fit_Status'] != 'success'
-        identity = '无法判定' if failed else '无'
-        density = '无法判定（分析失败）' if failed else '无'
-        prefix = f'（{next(iter(references))}=1.0）' if len(references) == 1 else ''
-        lines.extend([
-            '文件名：'+' '.join(filename.splitlines()),
-            '确定存在的元素：'+(sample.get('Supported_Elements', '').replace(',', ', ') or identity),
-            '可能存在的元素：'+(sample.get('Possible_Elements', '').replace(',', ', ') or identity),
-            '报告元素的相对质量面密度比值'+prefix+'：'+('；'.join(ratios) or density),
-        ])
-        if include_errors:
-            lines.append('报告元素的相对质量面密度比值误差（1σ）：'+('；'.join(errors) or density))
-        lines.append('')
-    return '\n'.join(lines)+'\n' if lines else ''
-
-
-def _table_cells(report):
-    """Ignore column padding when checking tables with the previous status label."""
-    rows = []
-    for line in report.splitlines():
-        cells = re.split(r' {2,}', line) if not line.startswith('文件名：') else [line]
-        if len(cells) == 5:
-            if cells[1] == '待定（弱峰）':
-                cells[1] = '待定'
-            if all(set(cell) == {'-'} for cell in cells):
-                cells = ['-'] * 5
-        rows.append(cells)
-    return rows
-
-
 def main(root):
     out = Path(root)
     manifest = json.loads((out/'batch_manifest.json').read_text())
@@ -78,34 +30,9 @@ def main(root):
     detail=json.loads((out/'density_details.json').read_text())
     aggregate=pd.DataFrame(detail['records'],columns=detail['columns'])
     actual = (out/'relative_areal_density_all.txt').read_text(encoding='utf-8-sig')
-    text_format = manifest.get('text_format', '')
-    has_old_tables = text_format == 'UTF-8 BOM; one five-column table per spectrum'
-    has_percent_column = has_old_tables or text_format == 'UTF-8 BOM; element lists and a five-column table per spectrum'
-    has_unsorted_four_columns = text_format == 'UTF-8 BOM; element lists and a four-column table per spectrum'
-    current_format = text_format == DENSITY_TEXT_FORMAT
-    has_tables = current_format or has_percent_column or has_unsorted_four_columns
-    has_uncertainties = 'five content lines' in text_format
-    has_confirmed_lines = has_uncertainties or 'four content lines' in text_format
-    if has_tables:
-        expected = format_density_summary(manifest['samples'], detail['records'],
-                                          include_relative_error=has_percent_column, sort_by_ratio=current_format)
-        if has_old_tables:
-            expected = ''.join(line for line in expected.splitlines(keepends=True)
-                               if not line.startswith(('确定存在的元素：', '其他可能存在的元素：')))
-        if has_old_tables and '待定（弱峰）' in actual:
-            assert _table_cells(actual) == _table_cells(expected)
-        else:
-            assert actual == expected
-    else:
-        if has_confirmed_lines:
-            assert actual == _legacy_density_summary(manifest['samples'], detail['records'], has_uncertainties)
-        block_size = 6 if has_uncertainties else 5 if has_confirmed_lines else 4
-        lines = actual.splitlines()
-        assert len(lines) == block_size*len(samples)
-        assert all(line=='' for line in lines[block_size-1::block_size])
-    if comparison_file := manifest.get('max_spectrum_comparison_txt'):
-        actual_comparison = (out/comparison_file).read_text(encoding='utf-8-sig')
-        assert actual_comparison == format_max_spectrum_comparison(manifest['samples'], detail['records'])
+    assert actual == format_density_summary(manifest['samples'], detail['records'])
+    comparison = (out/manifest['max_spectrum_comparison_txt']).read_text(encoding='utf-8-sig')
+    assert comparison == format_max_spectrum_comparison(manifest['samples'], detail['records'])
     errors, records = [], []
     for _, sample in samples.iterrows():
         name = sample.Spectrum_File
@@ -156,8 +83,7 @@ def main(root):
                     check(not possible & symbols, 'Unconfirmed element was reported under '+parameter)
                 if setting is False:
                     check(not symbols, 'Disabled element was included as a candidate under '+parameter)
-        includes_pending = summary.get('candidate_reporting', {}).get('reported_pending_elements_included_in_quantification')
-        expected_elements = supported | possible if includes_pending else supported
+        expected_elements = supported | possible
         check(set(density.Element)==expected_elements, 'Density table disagrees with reported elements')
         check(set(sample_rows.Element.dropna())==expected_elements, 'Aggregate disagrees with reported elements')
         check(set(filter(None,sample.Supported_Elements.split(',')))==supported,
@@ -170,12 +96,9 @@ def main(root):
         check(weak.Element_Status.eq('tentative').all() and np.isfinite(weak.Uncertainty_percent).all(),
               'Conditional weak-peak ratio lacks tentative identity or a finite uncertainty')
         check((numeric.Relative_to_Reference>0).all(), 'Reported numeric ratio is nonpositive')
-        if includes_pending:
-            check(numeric.loc[numeric.Element.isin(possible), 'Quality_Flags']
-                  .str.contains('conditional_on_pending_element_identity').all(),
-                  'Pending ratio lacks a conditional identity flag')
-        else:
-            check(not set(numeric.Element)&possible, 'Legacy density contains a pending ratio')
+        check(numeric.loc[numeric.Element.isin(possible), 'Quality_Flags']
+              .str.contains('conditional_on_pending_element_identity').all(),
+              'Pending ratio lacks a conditional identity flag')
         if summary.get('quantification_method')=='local-peaks' and len(numeric):
             check(np.allclose(numeric.q_Area,numeric.Area_Counts/numeric.Sensitivity_Sum,
                               rtol=1e-10,atol=1e-12),'Primary-area density does not equal A/S')
@@ -190,18 +113,17 @@ def main(root):
             check(np.isfinite(local_fit.to_numpy()[:,1:].astype(float)).all(),'Nonfinite local measurement model')
         if len(numeric):
             check(np.isclose(numeric.Fraction_among_Reported_Elements.sum(),1.), 'Reported fractions do not sum to 1')
-            if (has_tables or has_confirmed_lines) and summary['parameters'].get('reference_element') is None:
+            if summary['parameters'].get('reference_element') is None:
                 check(numeric.Relative_to_Reference.max()==1., 'Largest automatic ratio is not 1.0')
-            if current_format or has_unsorted_four_columns:
-                reference_rows = numeric.loc[numeric.Element.eq(summary['reference']['Element'])]
-                check(len(reference_rows) == 1, 'Expected one normalization reference')
-                if len(reference_rows) == 1:
-                    ref = reference_rows.iloc[0]
-                    scale = ref.q_Area if ref.Quantification_Method == 'local-peaks' else ref.q_Fit
-                    sigma = ref.q_Std/scale if (np.isfinite(scale) and scale > 0. and
-                                              np.isfinite(ref.q_Std) and ref.q_Std > 0.) else np.nan
-                    check(ref.Relative_to_Reference == 1. and np.isclose(ref.Uncertainty_percent/100., sigma, equal_nan=True),
-                          'Reference error differs from its own normalized standard error')
+            reference_rows = numeric.loc[numeric.Element.eq(summary['reference']['Element'])]
+            check(len(reference_rows) == 1, 'Expected one normalization reference')
+            if len(reference_rows) == 1:
+                ref = reference_rows.iloc[0]
+                scale = ref.q_Area if ref.Quantification_Method == 'local-peaks' else ref.q_Fit
+                sigma = ref.q_Std/scale if (np.isfinite(scale) and scale > 0. and
+                                          np.isfinite(ref.q_Std) and ref.q_Std > 0.) else np.nan
+                check(ref.Relative_to_Reference == 1. and np.isclose(ref.Uncertainty_percent/100., sigma, equal_nan=True),
+                      'Reference error differs from its own normalized standard error')
         if not summary['quantitative_interpretation_valid']:
             check(density.Relative_to_Reference.isna().all(), 'Invalid quantitative sample has numeric ratios')
         for _, row in density.iterrows():

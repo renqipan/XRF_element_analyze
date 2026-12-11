@@ -34,8 +34,8 @@ ALL_DENSITY_COLUMNS = PREFIX_COLUMNS + DENSITY_COLUMNS + TAIL_COLUMNS
 SUMMARY_COLUMNS = ['Spectrum_File', 'Sample_ID', 'Fit_Status', 'Analysis_Status',
                    'Supported_Elements', 'Possible_Elements', 'Quantitative_Interpretation_Valid',
                    'Failure_Reason', 'Warnings', 'Spectrum_Fit_Image', 'Sample_Output_Directory']
-DENSITY_TABLE_HEADERS = ('元素', '状态', '相对比值', '误差 (1σ)')
-DENSITY_TEXT_FORMAT = 'UTF-8 BOM; element lists and a four-column table per spectrum sorted by descending ratio'
+DENSITY_TABLE_HEADERS = ('元素', '状态', '质量相对值', '误差 (1σ)')
+DENSITY_TEXT_FORMAT = 'UTF-8 BOM; element lists and a four-column table per spectrum sorted by descending ratio; mass relative value header'
 MAX_SPECTRUM_COMPARISON_FILE = 'compare_max_spectrums.txt'
 
 
@@ -58,22 +58,31 @@ def _atomic_txt(path, rows, columns):
 
 
 def _density_values(record):
-    """Display the ratio, absolute standard error, and percent standard error."""
+    """Display the ratio and its standard error."""
     unavailable = '暂不可估计'
     ratio = record.get('Relative_to_Reference')
     if pd.isna(ratio) or not isfinite(ratio):
-        return unavailable, unavailable, unavailable
+        return unavailable, unavailable
     mean = '1.0' if ratio == 1. else f'{ratio:.6g}'
     uncertainty = record.get('Uncertainty_percent')
     if pd.isna(uncertainty) or not isfinite(uncertainty) or uncertainty < 0:
-        return mean, unavailable, unavailable
+        return mean, unavailable
     sigma = abs(ratio)*(uncertainty/100.)
     error = f'± {sigma:.6g}' if isfinite(sigma) else unavailable
-    return mean, error, f'{uncertainty:.2f}%'
+    return mean, error
 
 
 def _display_width(text):
     return sum(2 if east_asian_width(char) in ('F', 'W') else 1 for char in text)
+
+
+def _aligned_table_lines(headers, rows):
+    table = [headers, *rows]
+    widths = [max(map(_display_width, column)) for column in zip(*table)]
+    lines = ['  '.join(cell.ljust(len(cell) + width - _display_width(cell))
+                      for cell, width in zip(row, widths)).rstrip() for row in table]
+    lines.insert(1, '  '.join('-' * width for width in widths))
+    return lines
 
 
 def _ratio_sort_key(record):
@@ -81,10 +90,8 @@ def _ratio_sort_key(record):
     return -ratio if pd.notna(ratio) and isfinite(ratio) else float('inf')
 
 
-def format_density_summary(samples, records, *, include_relative_error=False, sort_by_ratio=True):
-    """Render each spectrum's table, with historical layout options for audits."""
-    headers = DENSITY_TABLE_HEADERS + (('相对误差 (%)',) if include_relative_error else ())
-    value_count = len(headers) - 2
+def format_density_summary(samples, records):
+    """Render each spectrum's density ratios in descending order."""
     by_spectrum = defaultdict(list)
     for record in records:
         if record.get('Element'):
@@ -102,28 +109,22 @@ def format_density_summary(samples, records, *, include_relative_error=False, so
             lines.append(f'{label}：{elements or missing}')
 
         spectrum_records = by_spectrum[filename]
-        if sort_by_ratio:
-            spectrum_records.sort(key=_ratio_sort_key)
+        spectrum_records.sort(key=_ratio_sort_key)
         rows = [
             (record['Element'], '确定' if record['Element_Status'] == 'supported' else '待定',
-             *_density_values(record)[:value_count])
+             *_density_values(record))
             for record in spectrum_records
         ]
         if not rows:
             status = '分析失败' if failed else '无报告元素'
-            rows = [('—', status, *(['—'] * value_count))]
-        table = [headers, *rows]
-        widths = [max(map(_display_width, column)) for column in zip(*table)]
-        for index, row in enumerate(table):
-            lines.append('  '.join(cell+' '*(width-_display_width(cell)) for cell, width in zip(row, widths)).rstrip())
-            if index == 0:
-                lines.append('  '.join('-'*width for width in widths))
+            rows = [('—', status, '—', '—')]
+        lines.extend(_aligned_table_lines(DENSITY_TABLE_HEADERS, rows))
         lines.append('')
     return '\n'.join(lines)+'\n' if lines else ''
 
 
 def format_max_spectrum_comparison(samples, records):
-    """Report the strongest quantifiable element in each spectrum before normalization."""
+    """Display the maximum unnormalized estimate per spectrum in thousands."""
     maxima = {}
     for record in records:
         # A valid fraction indicates eligibility even if the requested reference is unavailable.
@@ -138,12 +139,14 @@ def format_max_spectrum_comparison(samples, records):
         if filename not in maxima or scale > maxima[filename][1]:
             maxima[filename] = (record['Element'], float(scale))
 
-    lines = ['| 文件名 | 最大面密度元素 | 面密度相对值 |', '| --- | --- | --- |']
+    rows = []
     for sample in samples:
         filename = sample['Spectrum_File']
-        element, scale = maxima.get(filename, ('—', '暂不可估计'))
-        filename_cell = ' '.join(filename.splitlines()).replace('|', r'\|')
-        lines.append(f'| {filename_cell} | {element} | {scale} |')
+        element, scale = maxima.get(filename, ('—', None))
+        filename_cell = ' '.join(filename.splitlines()).replace('|', r'\x7c')
+        value = '暂不可估计' if scale is None else f'{scale / 1000:.2f}'
+        rows.append((filename_cell, element, value))
+    lines = _aligned_table_lines(('文件名', '最大质量元素', '质量相对值'), rows)
     return '\n'.join(lines) + '\n'
 
 
