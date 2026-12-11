@@ -146,7 +146,7 @@ def format_max_spectrum_comparison(samples, records):
         filename = sample['Spectrum_File']
         element, scale = maxima.get(filename, ('—', None))
         filename_cell = ' '.join(filename.splitlines()).replace('|', r'\x7c')
-        value = '暂不可估计' if scale is None else f'{scale / batch_max:.2f}'
+        value = '暂不可估计' if scale is None else f'{scale / batch_max:.3f}'
         rows.append((filename_cell, element, value))
     lines = _aligned_table_lines(('文件名', '最大质量元素', '质量相对值'), rows)
     return '\n'.join(lines) + '\n'

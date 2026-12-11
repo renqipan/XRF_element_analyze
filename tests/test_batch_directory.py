@@ -64,7 +64,7 @@ def test_directory_batch_spaces_case_collisions_and_failure_continuation(synthet
     batch_max = valid.q_Area.max()
     assert [line.rsplit(maxsplit=2) for line in comparison_rows] == [
         ['00 bad.csv', '—', '暂不可估计'],
-        *([row.Spectrum_File, 'Fe', f'{row.q_Area / batch_max:.2f}'] for row in valid.itertuples()),
+        *([row.Spectrum_File, 'Fe', f'{row.q_Area / batch_max:.3f}'] for row in valid.itertuples()),
     ]
     assert (output/'relative_areal_density_all.txt').read_bytes().startswith(b'\xef\xbb\xbf')
     assert set(valid.Ratio_Status) == {'available'}
@@ -132,8 +132,8 @@ def test_max_spectrum_comparison_normalizes_to_batch_max_without_reference():
     ]
     rows = format_max_spectrum_comparison(samples, records).splitlines()[2:]
     assert [line.rsplit(maxsplit=2) for line in rows] == [
-        [r'local\x7ctest.csv', 'Cu', '0.24'],
-        ['global.mca', 'Pb', '1.00'],
+        [r'local\x7ctest.csv', 'Cu', '0.239'],
+        ['global.mca', 'Pb', '1.000'],
     ]
 
 
