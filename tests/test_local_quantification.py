@@ -7,7 +7,7 @@ from xrf_analyzer.atomic_lines import LineCandidate
 from xrf_analyzer.config import AnalysisConfig
 from xrf_analyzer import local_quantification
 from xrf_analyzer.local_quantification import fit_local_quantification
-from xrf_analyzer.quantification import compute_relative_areal_density
+from xrf_analyzer.quantification import CONDITIONAL_AREA_STATUS, compute_relative_areal_density
 from xrf_analyzer.response import gaussian_response, sigma_kev
 
 
@@ -116,11 +116,51 @@ def test_fixed_response_retry_quantifies_supported_peak_using_wide_window(monkey
         assert zinc.Measurement_Failure_Reason == 'primary_area_not_detectable'
 
 
+@pytest.mark.parametrize('scenario', ['stable', 'no_observed_peak', 'zero_area', 'sensitive_to_blank'])
+def test_tentative_weak_peak_requires_positive_area_under_all_checks(monkeypatch, scenario):
+    lines = [LineCandidate(26, 'Fe', 'Kalpha1', 6.4, 8.),
+             LineCandidate(30, 'Zn', 'Kalpha1', 8.64, 7.)]
+    identification, counts, energy, edges, cfg = _case(
+        lines, {'Fe': 500., 'Zn': 250.}, statuses={'Zn': 'tentative'})
+    identification.candidates['q_Fit'] = identification.fit.q
+    identification.candidates['Quantification_Status'] = ['supported', 'not_estimable']
+    if scenario != 'no_observed_peak':
+        identification.pairings = pd.DataFrame({'Element': ['Zn'], 'Branch': ['Kalpha1'], 'Group_Affinity': [.9]})
+    cfg._background_counts = np.full_like(counts, 3.)
+    cfg._background_scale = 1.
+    cfg._background_scale_std = .1
+    original = local_quantification._profile
+
+    def profile(target, groups, *args, background_scale=None, **kwargs):
+        fit = original(target, groups, *args, background_scale=background_scale, **kwargs)
+        if target['Element'] == 'Zn' and fit['Success']:
+            at_boundary = scenario == 'zero_area' or (
+                scenario == 'sensitive_to_blank' and background_scale is not None and background_scale > 1.)
+            fit['DeltaDeviance'] = 0. if at_boundary else .5
+            if at_boundary:
+                fit['q_Area'] = 0.
+        return fit
+
+    monkeypatch.setattr(local_quantification, '_profile', profile)
+    local = fit_local_quantification(identification, counts, energy, edges, cfg)
+    density, _ = compute_relative_areal_density(identification, 'Fe', local)
+    zinc = density.set_index('Element').loc['Zn']
+    if scenario == 'stable':
+        assert zinc.Quantification_Status == CONDITIONAL_AREA_STATUS
+        assert zinc.Relative_to_Reference == pytest.approx(.5, rel=.08)
+        assert np.isfinite(zinc.Uncertainty_percent) and zinc.Uncertainty_percent > 0
+        assert 'low_significance_peak' in zinc.Quality_Flags
+    else:
+        assert pd.isna(zinc.Relative_to_Reference)
+        assert zinc.Quantification_Status != CONDITIONAL_AREA_STATUS
+
+
 def test_exact_unresolved_elemental_interference_is_not_falsely_quantified():
     lines = [LineCandidate(26, 'Fe', 'Kalpha1', 6.4, 8.),
              LineCandidate(27, 'Co', 'Kalpha1', 6.4, 6.)]
-    result = _fit(_case(lines, {'Fe': 500., 'Co': 350.}, statuses={'Co': 'tentative'},
-                        supplied_q={'Co': 0.}))
+    case = _case(lines, {'Fe': 500., 'Co': 350.}, statuses={'Co': 'tentative'}, supplied_q={'Co': 0.})
+    case[0].pairings = pd.DataFrame({'Element': ['Co'], 'Branch': ['Kalpha1'], 'Group_Affinity': [.9]})
+    result = _fit(case)
     assert result['elements'].q_Area.isna().all()
     assert set(result['elements'].Failure_Reason) == {'primary_area_not_identifiable'}
     assert not np.isfinite(result['covariance']).any()
@@ -219,6 +259,7 @@ def test_reported_pending_peak_uses_net_area_even_with_zero_global_fit():
     assert zinc.Element_Status == 'tentative' and zinc.q_Fit == 0.
     assert zinc.q_Area == pytest.approx(zinc.Area_Counts/zinc.Sensitivity_Sum)
     assert zinc.Relative_to_Reference == 1.
+    assert zinc.Uncertainty_percent == pytest.approx(100*zinc.q_Std/zinc.q_Area)
     assert zinc.Fraction_among_Reported_Elements == pytest.approx(.6, rel=.08)
     assert 'conditional_on_pending_element_identity' in zinc.Quality_Flags
     assert density.set_index('Element').loc['Fe', 'Relative_to_Reference'] == pytest.approx(2/3, rel=.08)
@@ -241,6 +282,8 @@ def test_global_template_uses_largest_scale_as_auto_reference():
     density, reference = compute_relative_areal_density(identification)
     assert reference['Element'] == 'Zn'
     assert density.Relative_to_Reference.tolist() == pytest.approx([2/3, 1.])
+    expected_error = np.sqrt(5.**2 + (2/3)**2*50.**2)/750.
+    assert density.Uncertainty_percent.tolist() == pytest.approx([100*expected_error/(2/3), 100*50./750.])
 
 
 def test_fit_arrays_are_reviewable_and_add_up_to_total_model():

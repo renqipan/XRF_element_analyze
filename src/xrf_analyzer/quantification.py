@@ -4,6 +4,10 @@ from .candidate_reporting import pending_for_reporting
 from .element_prior import supported_for_reporting
 from .uncertainty import ratio_interval
 
+CONDITIONAL_AREA_STATUS = 'conditional_low_significance_estimate'
+VALID_DENSITY_STATUSES = {'supported', CONDITIONAL_AREA_STATUS}
+REFERENCE_ERROR_FLAG = '; reference_standard_error_normalized_by_own_estimate'
+
 DENSITY_COLUMNS = ['Z', 'Element', 'Element_Status', 'q_Fit', 'Relative_to_Reference',
                    'Fraction_among_Reported_Elements', 'Uncertainty_percent', 'CI95_Low', 'CI95_High',
                    'Reference_Element', 'Apparent_Only', 'Quality_Flags', 'q_Std', 'Upper95_q', 'Quantification_Status',
@@ -38,7 +42,8 @@ def compute_relative_areal_density(identification, reference_element=None, local
         rows.append([c.Z, c.Element, c.Status, c.q_Fit, ratio, fraction, uncertainty, low, high,
                      reference_element if valid_ref else None, True,
                      'apparent_relative_areal_density; statistical_only; fixed_branch_ratios; '
-                     + ('reported_elements_only' if c.Element in supported else 'excluded_from_fraction_denominator; upper_limit_not_estimable_without_profile_or_bootstrap'),
+                     + ('reported_elements_only' if c.Element in supported else 'excluded_from_fraction_denominator; upper_limit_not_estimable_without_profile_or_bootstrap')
+                     + (REFERENCE_ERROR_FLAG if valid_ref and c.Element == reference_element else ''),
                      c.q_Std, c.Upper95_q, c.Quantification_Status,
                      None, None, None, None, 'global-template', c.Quantification_Status,
                      c.q_Std, 'Global fixed-branch template; q_Fit is the quantitative scale', None])
@@ -66,7 +71,7 @@ def _area_density(identification, local, reference_element):
         if candidate.Element not in lookup.index:
             continue
         row = lookup.loc[candidate.Element]
-        if (row.Quantification_Status in ('supported','local_area_estimate') and
+        if ((row.Quantification_Status in VALID_DENSITY_STATUSES or row.Quantification_Status == 'local_area_estimate') and
                 np.isfinite(row.q_Area) and row.q_Area > 0 and
                 np.isfinite(row.q_Std) and row.q_Std > 0):
             measurable_elements.append(candidate.Element)
@@ -76,6 +81,7 @@ def _area_density(identification, local, reference_element):
         reference_element = max(measurable_elements, key=lambda s: lookup.loc[s,'q_Area'])
         rule = 'maximum measurable q_Area among reported elements'
     valid_reference = reference_element in measurable_elements
+    conditional_reference = valid_reference and lookup.loc[reference_element, 'Quantification_Status'] == CONDITIONAL_AREA_STATUS
     if not valid_reference:
         rule = 'requested reference unavailable' if reference_element else 'no measurable reported reference'
     denominator = sum(float(lookup.loc[s,'q_Area']) for s in measurable_elements)
@@ -90,7 +96,9 @@ def _area_density(identification, local, reference_element):
                 ratio, uncertainty, low, high = ratio_interval(q, covariance, order.index(candidate.Element), order.index(reference_element))
         def value(name, default=None):
             return estimate.get(name, default) if estimate is not None else default
-        status = 'supported' if measurable else value('Quantification_Status', 'local_area_not_estimable')
+        status = value('Quantification_Status', 'local_area_not_estimable')
+        if measurable and status == 'local_area_estimate':
+            status = 'supported'
         flags = ('apparent_relative_areal_density; supplied_sensitivity_assumed; '
                  'local_primary_area; local_response_and_window_uncertainty; '
                  + ('reported_elements_only' if measurable else 'excluded_from_fraction_denominator'))
@@ -98,6 +106,12 @@ def _area_density(identification, local, reference_element):
             flags += '; conditional_on_pending_element_identity'
         if valid_reference and reference_element not in confirmed:
             flags += '; conditional_on_pending_reference_identity'
+        if valid_reference and candidate.Element == reference_element:
+            flags += REFERENCE_ERROR_FLAG
+        if status == CONDITIONAL_AREA_STATUS:
+            flags += '; low_significance_peak; approximate_uncertainty'
+        if conditional_reference:
+            flags += '; conditional_on_low_significance_reference_peak'
         boundary=value('Local_Response_At_Boundary',False)
         if pd.notna(boundary) and boundary:
             flags += '; local_response_at_boundary; approximate_uncertainty'

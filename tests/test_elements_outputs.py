@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 from types import SimpleNamespace
 
 import matplotlib.pyplot as plt
@@ -11,24 +12,35 @@ import pytest
 from xrf_analyzer.batch import format_density_summary, run_batch
 from xrf_analyzer.config import AnalysisConfig
 from xrf_analyzer.pipeline import analyze
+from xrf_analyzer.quantification import CONDITIONAL_AREA_STATUS
 from xrf_analyzer.visualization import make_elements_plot, make_plots
 
 
-def test_compact_summary_includes_pending_density_and_has_five_lines_with_blank_separator():
-    samples=[{'Spectrum_File':'sample.mca','Fit_Status':'success','Supported_Elements':'Fe','Possible_Elements':'Cr,Pm'}]
-    records=[{'Spectrum_File':'sample.mca','Element':'Fe','Element_Status':'supported',
-              'Relative_to_Reference':1.,'Reference_Element':'Fe'},
+def test_summary_table_includes_density_and_absolute_uncertainty():
+    samples=[{'Spectrum_File':'sample.mca','Fit_Status':'success','Supported_Elements':'Fe,Ni,Cu','Possible_Elements':'Cr,Pm'}]
+    records=[{'Spectrum_File':'sample.mca','Element':'Pm','Element_Status':'ambiguous',
+              'Relative_to_Reference':None,'Reference_Element':'Fe'},
+             {'Spectrum_File':'sample.mca','Element':'Fe','Element_Status':'supported',
+              'Relative_to_Reference':1.,'Reference_Element':'Fe','Uncertainty_percent':4.},
+             {'Spectrum_File':'sample.mca','Element':'Ni','Element_Status':'supported',
+              'Relative_to_Reference':.25,'Reference_Element':'Fe','Uncertainty_percent':None},
              {'Spectrum_File':'sample.mca','Element':'Cr','Element_Status':'tentative',
-              'Relative_to_Reference':.25,'Reference_Element':'Fe'},
-             {'Spectrum_File':'sample.mca','Element':'Pm','Element_Status':'ambiguous',
-              'Relative_to_Reference':None,'Reference_Element':'Fe'}]
+              'Relative_to_Reference':.25,'Reference_Element':'Fe','Uncertainty_percent':10.,
+              'Quantification_Status':CONDITIONAL_AREA_STATUS},
+             {'Spectrum_File':'sample.mca','Element':'Cu','Element_Status':'supported',
+              'Relative_to_Reference':.25000001,'Reference_Element':'Fe','Uncertainty_percent':4.}]
     lines=format_density_summary(samples,records).splitlines()
-    assert lines == [
-        '文件名：sample.mca',
-        '确定存在的元素：Fe',
-        '可能存在的元素：Cr, Pm',
-        '报告元素的相对质量面密度比值（Fe=1.0）：Fe=1.0；Cr（待定）=0.25；Pm（待定）=暂不可估计',
-        '',
+    assert lines[:3] == ['文件名：sample.mca', '确定存在的元素：Fe, Ni, Cu', '其他可能存在的元素：Cr, Pm']
+    assert lines[-1] == ''
+    assert lines[3] == ''
+    assert re.split(r' {2,}', lines[4]) == ['元素', '状态', '质量相对值', '误差 (1σ)']
+    assert len(lines[5].split()) == 4 and set(lines[5]) == {'-', ' '}
+    assert [re.split(r' {2,}', row) for row in lines[6:-1]] == [
+        ['Fe', '确定', '1.0', '± 0.04'],
+        ['Cu', '确定', '0.25', '± 0.01'],
+        ['Ni', '确定', '0.25', '暂不可估计'],
+        ['Cr', '待定', '0.25', '± 0.025'],
+        ['Pm', '待定', '暂不可估计', '暂不可估计'],
     ]
 
 

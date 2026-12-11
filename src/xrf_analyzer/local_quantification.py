@@ -17,6 +17,7 @@ from .config import AnalysisConfig
 from .candidate_reporting import PRIMARY, pending_for_reporting
 from .element_prior import supported_for_reporting
 from .low_z import SAMPLE_BLANK_MIN_DELTA_DEVIANCE
+from .quantification import CONDITIONAL_AREA_STATUS
 from .response import (sigma_kev, FWHM_FACTOR, line_model_center,
                        response_with_derivatives)
 
@@ -360,10 +361,15 @@ class _AreaAttempt:
 
     @property
     def bounded(self):
-        return self.policy == 'fixed_response_bounded_window_retry'
+        return self.policy in ('fixed_response_bounded_window_retry', 'fixed_response_weak_peak_retry')
+
+    @property
+    def weak(self):
+        return self.policy == 'fixed_response_weak_peak_retry'
 
 
-def _primary_attempts(options, groups, counts, energy, edges, config, *, review=None, excluded_interferent=None):
+def _primary_attempts(options, groups, counts, energy, edges, config, *, review=None, excluded_interferent=None,
+                      allow_weak=False):
     original = []
     for group in options:
         narrow_radius = 4.
@@ -386,25 +392,36 @@ def _primary_attempts(options, groups, counts, energy, edges, config, *, review=
             narrow = _profile(group, groups, counts, energy, edges, fixed, radii[1]+2.)
         yield _AreaAttempt(group, groups, fixed, narrow, wide, 'fixed_response_wide_window_retry', (original_wide,))
 
-    if not review or review['DeltaDeviance'] is None or review['DeltaDeviance'] < config.possible_min_delta_deviance:
-        return
-    reviewed_branches = set(review['Branches'].split('+'))
+    reviewed_branches = set()
+    if review and review['DeltaDeviance'] is not None and review['DeltaDeviance'] >= config.possible_min_delta_deviance:
+        reviewed_branches = set(review['Branches'].split('+'))
+    weak_attempts = []
     for group, _, original_wide, radii in original:
-        if not reviewed_branches.issubset(group['Branches'].split('+')):
+        reviewed = bool(reviewed_branches and reviewed_branches.issubset(group['Branches'].split('+')))
+        if not reviewed and not allow_weak:
             continue
         # Weak neighbouring templates can extend both windows into the same
         # poorly modelled region. Keep the overlapping nuisance lines in the
         # fit but use distinct, predetermined windows around the measured peak.
         radii = (radii[1], radii[1]+1.)
-        comparisons = (original_wide,)
-        exclusions = (None, excluded_interferent) if excluded_interferent else (None,)
-        for excluded in exclusions:
-            local_groups = [g for g in groups if g['Element'] != excluded] if excluded else groups
-            narrow, wide = (_profile(group, local_groups, counts, energy, edges, fixed, radius,
-                                     extend_interferent_window=False) for radius in radii)
-            yield _AreaAttempt(group, local_groups, fixed, narrow, wide, 'fixed_response_bounded_window_retry',
-                               comparisons, excluded)
-            comparisons += (wide,)
+        narrow, wide = (_profile(group, groups, counts, energy, edges, fixed, radius,
+                                 extend_interferent_window=False) for radius in radii)
+        if reviewed:
+            yield _AreaAttempt(group, groups, fixed, narrow, wide, 'fixed_response_bounded_window_retry', (original_wide,))
+            if excluded_interferent:
+                local_groups = [g for g in groups if g['Element'] != excluded_interferent]
+                nl, wl = (_profile(group, local_groups, counts, energy, edges, fixed, radius,
+                                   extend_interferent_window=False) for radius in radii)
+                yield _AreaAttempt(group, local_groups, fixed, nl, wl, 'fixed_response_bounded_window_retry',
+                                   (original_wide, wide), excluded_interferent)
+        if allow_weak:
+            weak_attempts.append(_AreaAttempt(group, groups, fixed, narrow, wide, 'fixed_response_weak_peak_retry',
+                                              (original_wide,)))
+    yield from weak_attempts
+
+
+def _positive_area(fit):
+    return fit['Success'] and all(np.isfinite(fit[key]) and fit[key] > 0. for key in ('q_Area', 'q_Fisher_Std'))
 
 
 def fit_local_quantification(identification, counts, energy, edges, config, *, lines=(), regional_matches=(),
@@ -412,7 +429,8 @@ def fit_local_quantification(identification, counts, energy, edges, config, *, l
     """Return primary-line A/S estimates and covariance for reported identities.
 
     ``elements`` has one row per reported identity. Valid rows have
-    Quantification_Status=local_area_estimate; rejected rows retain the reason.
+    Quantification_Status=local_area_estimate or conditional_low_significance_estimate.
+    Rejected rows retain the reason.
     Covariance arrays use the DataFrame row order; invalid rows/columns are NaN.
     ``audit`` contains only JSON-serializable local-fit evidence.
     """
@@ -476,11 +494,13 @@ def fit_local_quantification(identification, counts, energy, edges, config, *, l
         # realized q, so selection cannot cherry-pick an upward noisy branch.
         options.sort(key=lambda g: g['S'], reverse=True)
         successful = None
+        allow_weak = (candidate.Status == 'tentative' and not unresolved_scale and
+                      (candidate.Element in observed_primary or match is not None))
         for attempt in _primary_attempts(options, groups, counts, energy, edges, config, review=review,
-                                         excluded_interferent=excluded_interferent):
+                                         excluded_interferent=excluded_interferent, allow_weak=allow_weak):
             group, narrow, wide = attempt.group, attempt.narrow, attempt.wide
             wide_only = attempt.policy == 'fixed_response_wide_window_retry'
-            evidence_threshold = (SAMPLE_BLANK_MIN_DELTA_DEVIANCE if attempt.bounded else threshold
+            evidence_threshold = (0. if attempt.weak else SAMPLE_BLANK_MIN_DELTA_DEVIANCE if attempt.bounded else threshold
                                   if wide_only or candidate.Element in pending_symbols else 9.)
             item = {'Element': candidate.Element, 'Branches': group['Branches'],
                     'Primary_Group_Policy': group.get('Primary_Group_Policy', 'unresolved_primary_group'),
@@ -498,13 +518,14 @@ def fit_local_quantification(identification, counts, energy, edges, config, *, l
             difference = abs(narrow['q_Area']-wide['q_Area'])
             relative_difference = difference/max(wide['q_Area'], 1e-20)
             evidence = wide['DeltaDeviance'] if wide_only else min(narrow['DeltaDeviance'], wide['DeltaDeviance'])
-            identifiable = all(np.isfinite(wide[key]) and wide[key] > 0. for key in ('q_Area', 'q_Fisher_Std'))
+            identifiable = _positive_area(wide) and (not attempt.weak or _positive_area(narrow))
+            detectable = evidence > 0. if attempt.weak else evidence >= evidence_threshold
             bad_shape = attempt.bounded and (max(narrow['Deviance_per_dof'], wide['Deviance_per_dof'])
                 > config.max_deviance_per_dof or np.array_equal(narrow['_indices'], wide['_indices']))
-            if fraction < .85 or not identifiable or evidence < evidence_threshold or bad_shape or (not wide_only and relative_difference > .5):
+            if fraction < .85 or not identifiable or not detectable or bad_shape or (not wide_only and relative_difference > .5):
                 row['Failure_Reason'] = ('primary_area_truncated' if fraction < .85 else
                     'primary_area_not_identifiable' if not identifiable else
-                    'primary_area_not_detectable' if evidence < evidence_threshold else
+                    'primary_area_not_detectable' if not detectable else
                     'bounded_windows_not_independently_usable' if bad_shape else 'background_window_unstable')
                 item.update(Accepted=False, Failure=row['Failure_Reason'])
                 continue
@@ -533,11 +554,17 @@ def fit_local_quantification(identification, counts, energy, edges, config, *, l
                     item['Accepted']=False
                     continue
                 if attempt.bounded:
-                    deltas = {'Wide_Low': low_fit.get('DeltaDeviance'), 'Wide_High': high_fit.get('DeltaDeviance'),
-                              'Narrow_Low': fit_at_scale(narrow, low_scale).get('DeltaDeviance'),
-                              'Narrow_High': fit_at_scale(narrow, high_scale).get('DeltaDeviance')}
+                    scale_fits = {'Wide_Low': low_fit, 'Wide_High': high_fit,
+                                  'Narrow_Low': fit_at_scale(narrow, low_scale),
+                                  'Narrow_High': fit_at_scale(narrow, high_scale)}
+                    deltas = {label: fit.get('DeltaDeviance') for label, fit in scale_fits.items()}
                     item['Scale_Sensitivity']['DeltaDeviance_At_Scale_Extremes'] = deltas
-                    if any(delta is None or delta < evidence_threshold for delta in deltas.values()):
+                    if attempt.weak:
+                        stable_area = all(_positive_area(fit) and fit['DeltaDeviance'] > 0.
+                                          for fit in scale_fits.values())
+                    else:
+                        stable_area = all(delta is not None and delta >= evidence_threshold for delta in deltas.values())
+                    if not stable_area:
                         row['Failure_Reason'] = 'primary_area_sensitive_to_background_scale'
                         item.update(Accepted=False, Failure=row['Failure_Reason'])
                         continue
@@ -545,7 +572,8 @@ def fit_local_quantification(identification, counts, energy, edges, config, *, l
                 item['Scale_Sensitivity'].update(q_At_Low_Scale=low_fit['q_Area'],q_At_High_Scale=high_fit['q_Area'],
                                                 dq_dScale=scale_sensitivity)
             wide['_scale_sensitivity']=scale_sensitivity
-            row.update(q_Area=wide['q_Area'], Quantification_Status='local_area_estimate', Failure_Reason='',
+            status = CONDITIONAL_AREA_STATUS if attempt.weak else 'local_area_estimate'
+            row.update(q_Area=wide['q_Area'], Quantification_Status=status, Failure_Reason='',
                        Selected_Branches=group['Branches'], Area_Counts=wide['Area_Counts'],
                        Sensitivity_Sum=group['S'], Background_Window_Relative_Difference=relative_difference,
                        Window_Systematic_q=difference, Area_Systematic_q=systematic_q, Local_Overdispersion=phi,
@@ -556,7 +584,9 @@ def fit_local_quantification(identification, counts, energy, edges, config, *, l
                 row['Notes'] += '; wide-window estimate with fixed calibrated response; area stability included in uncertainty'
             if attempt.bounded:
                 row['Area_Policy'] = item['Area_Policy']
-                row['Notes'] += '; fixed calibrated response in two bounded windows against the measured blank'
+                row['Notes'] += '; fixed calibrated response in two bounded windows'
+                if attempt.weak:
+                    row['Notes'] += '; conditional weak-peak estimate below the standard detection criteria'
                 if attempt.excluded_interferent:
                     row['Excluded_Interferent'] = attempt.excluded_interferent
                     row['Notes'] += '; conditional on excluding unconfirmed '+attempt.excluded_interferent

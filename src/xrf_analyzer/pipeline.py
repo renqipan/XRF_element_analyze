@@ -23,7 +23,7 @@ from .candidate_reporting import filter_possible_candidates, pending_for_reporti
 from .low_z import review_measured_background_kalpha
 from .element_identification import identify_elements
 from .fit_model import fit_spectrum
-from .quantification import compute_relative_areal_density
+from .quantification import CONDITIONAL_AREA_STATUS, compute_relative_areal_density
 from .reporting import sha256, export_analysis
 from .console import print_run_summary
 
@@ -316,8 +316,11 @@ def analyze(spectrum, calibration, sensitivity, output_dir=None, config=None, ba
         warnings.append('%d observed features remain unassigned; review scattering, artifacts, or incomplete atomic dictionary' % len(unassigned))
     if counts.sum() == 0:
         warnings.append('Zero-count spectrum: no elemental detections or quantitative ratios')
-    if not (density.Quantification_Status == 'supported').any():
+    if not reference_info['fraction_denominator_elements']:
         warnings.append('No quantitatively valid elements; fraction denominator is empty; see separate identification statuses')
+    weak = density.loc[density.Quantification_Status.eq(CONDITIONAL_AREA_STATUS), 'Element'].tolist()
+    if weak:
+        warnings.append('峰信号低于常规定量显著性要求，采用条件估计的元素包括 '+', '.join(weak))
     if needs_confirmation:
         warnings.append('需要进一步确定（待定）的元素: '+', '.join(needs_confirmation)+'；其比值以候选身份成立为条件')
     versions = {}

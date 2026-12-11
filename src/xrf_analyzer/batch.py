@@ -1,4 +1,4 @@
-"""Sequential directory analysis with per-sample output and one density TXT.
+"""Sequential directory analysis with per-sample and aggregate density reports.
 
 The long-format density table contains reported-element rows, including pending
 identities. Explicit failure and no-element rows retain the other samples.
@@ -6,12 +6,15 @@ No physical acquisition condition is inferred from a sample filename.
 """
 from __future__ import annotations
 import argparse
+from collections import defaultdict
 from dataclasses import asdict
 import json
 import logging
+from math import isfinite
 from pathlib import Path
 import shutil
 import time
+from unicodedata import east_asian_width
 import pandas as pd
 from .cli import build_parser as build_analysis_parser
 from .config import AnalysisConfig
@@ -19,7 +22,7 @@ from .console import print_failed_summary
 from .element_prior import supported_for_reporting
 from .manual_peaks import parse_peak_energies
 from .pipeline import analyze
-from .quantification import DENSITY_COLUMNS
+from .quantification import DENSITY_COLUMNS, VALID_DENSITY_STATUSES
 from .reporting import ANALYSIS_OUTPUT_FILES, sha256, write_json
 
 PREFIX_COLUMNS = ['Spectrum_File', 'Sample_ID', 'Spectrum_SHA256', 'Record_Type',
@@ -31,6 +34,9 @@ ALL_DENSITY_COLUMNS = PREFIX_COLUMNS + DENSITY_COLUMNS + TAIL_COLUMNS
 SUMMARY_COLUMNS = ['Spectrum_File', 'Sample_ID', 'Fit_Status', 'Analysis_Status',
                    'Supported_Elements', 'Possible_Elements', 'Quantitative_Interpretation_Valid',
                    'Failure_Reason', 'Warnings', 'Spectrum_Fit_Image', 'Sample_Output_Directory']
+DENSITY_TABLE_HEADERS = ('元素', '状态', '质量相对值', '误差 (1σ)')
+DENSITY_TEXT_FORMAT = 'UTF-8 BOM; element lists and a four-column table per spectrum sorted by descending ratio; mass relative value header'
+MAX_SPECTRUM_COMPARISON_FILE = 'compare_max_spectrums.txt'
 
 
 def discover_spectra(input_dir):
@@ -51,36 +57,103 @@ def _atomic_txt(path, rows, columns):
     temporary.replace(path)
 
 
-def format_density_summary(samples,records):
-    """Four content lines and one blank line per input, including failed inputs."""
-    lines=[]
-    clean=lambda value:' '.join(str(value).splitlines())
+def _density_values(record):
+    """Display the ratio and its standard error."""
+    unavailable = '暂不可估计'
+    ratio = record.get('Relative_to_Reference')
+    if pd.isna(ratio) or not isfinite(ratio):
+        return unavailable, unavailable
+    mean = '1.0' if ratio == 1. else f'{ratio:.6g}'
+    uncertainty = record.get('Uncertainty_percent')
+    if pd.isna(uncertainty) or not isfinite(uncertainty) or uncertainty < 0:
+        return mean, unavailable
+    sigma = abs(ratio)*(uncertainty/100.)
+    error = f'± {sigma:.6g}' if isfinite(sigma) else unavailable
+    return mean, error
+
+
+def _display_width(text):
+    return sum(2 if east_asian_width(char) in ('F', 'W') else 1 for char in text)
+
+
+def _aligned_table_lines(headers, rows):
+    table = [headers, *rows]
+    widths = [max(map(_display_width, column)) for column in zip(*table)]
+    lines = ['  '.join(cell.ljust(len(cell) + width - _display_width(cell))
+                      for cell, width in zip(row, widths)).rstrip() for row in table]
+    lines.insert(1, '  '.join('-' * width for width in widths))
+    return lines
+
+
+def _ratio_sort_key(record):
+    ratio = record.get('Relative_to_Reference')
+    return -ratio if pd.notna(ratio) and isfinite(ratio) else float('inf')
+
+
+def format_density_summary(samples, records):
+    """Render each spectrum's density ratios in descending order."""
+    by_spectrum = defaultdict(list)
+    for record in records:
+        if record.get('Element'):
+            by_spectrum[record['Spectrum_File']].append(record)
+
+    lines = []
     for sample in samples:
-        entries=[]
-        references=set()
-        for row in records:
-            if row['Spectrum_File']!=sample['Spectrum_File'] or not row.get('Element'):continue
-            ratio=row.get('Relative_to_Reference')
-            text='暂不可估计'
-            if ratio is not None and pd.notna(ratio):
-                text='1.0' if ratio == 1. else '%.6g'%ratio
-                if row.get('Reference_Element'):references.add(str(row['Reference_Element']))
-            element = row['Element'] + ('（待定）' if row['Element_Status'] != 'supported' else '')
-            entries.append('%s=%s'%(element,text))
-        failed=sample['Fit_Status']!='success'
-        identity_placeholder = '无法判定' if failed else '无'
-        prefix='报告元素的相对质量面密度比值'+('（%s=1.0）'%next(iter(references)) if len(references)==1 else '')+'：'
-        lines.extend(['文件名：'+clean(sample['Spectrum_File']),
-                      '确定存在的元素：'+(clean(sample.get('Supported_Elements','')).replace(',',', ') or identity_placeholder),
-                      '可能存在的元素：'+(clean(sample.get('Possible_Elements','')).replace(',',', ') or identity_placeholder),
-                      prefix+('；'.join(entries) or ('无法判定（分析失败）' if failed else '无')),
-                      ''])
+        filename = sample['Spectrum_File']
+        failed = sample['Fit_Status'] != 'success'
+        missing = '无法判定' if failed else '无'
+        lines.append('文件名：'+' '.join(filename.splitlines()))
+        for label, key in (('确定存在的元素', 'Supported_Elements'), ('其他可能存在的元素', 'Possible_Elements')):
+            symbols = (symbol.strip() for symbol in sample.get(key, '').split(','))
+            elements = ', '.join(symbol for symbol in symbols if symbol)
+            lines.append(f'{label}：{elements or missing}')
+        lines.append('')
+
+        spectrum_records = by_spectrum[filename]
+        spectrum_records.sort(key=_ratio_sort_key)
+        rows = [
+            (record['Element'], '确定' if record['Element_Status'] == 'supported' else '待定',
+             *_density_values(record))
+            for record in spectrum_records
+        ]
+        if not rows:
+            status = '分析失败' if failed else '无报告元素'
+            rows = [('—', status, '—', '—')]
+        lines.extend(_aligned_table_lines(DENSITY_TABLE_HEADERS, rows))
+        lines.append('')
     return '\n'.join(lines)+'\n' if lines else ''
 
 
-def _write_density_summary(path,samples,records):
-    temporary=path.with_name(path.name+'.tmp')
-    temporary.write_text(format_density_summary(samples,records),encoding='utf-8-sig')
+def format_max_spectrum_comparison(samples, records):
+    """Display the maximum unnormalized estimate per spectrum in thousands."""
+    maxima = {}
+    for record in records:
+        # A valid fraction indicates eligibility even if the requested reference is unavailable.
+        fraction = record.get('Fraction_among_Reported_Elements')
+        if pd.isna(fraction) or not isfinite(fraction) or fraction <= 0:
+            continue
+        scale_column = 'q_Fit' if record['Quantification_Method'] == 'global-template' else 'q_Area'
+        scale = record.get(scale_column)
+        if pd.isna(scale) or not isfinite(scale) or scale <= 0:
+            continue
+        filename = record['Spectrum_File']
+        if filename not in maxima or scale > maxima[filename][1]:
+            maxima[filename] = (record['Element'], float(scale))
+
+    rows = []
+    for sample in samples:
+        filename = sample['Spectrum_File']
+        element, scale = maxima.get(filename, ('—', None))
+        filename_cell = ' '.join(filename.splitlines()).replace('|', r'\x7c')
+        value = '暂不可估计' if scale is None else f'{scale / 1000:.2f}'
+        rows.append((filename_cell, element, value))
+    lines = _aligned_table_lines(('文件名', '最大质量元素', '质量相对值'), rows)
+    return '\n'.join(lines) + '\n'
+
+
+def _write_summary_text(path, report):
+    temporary = path.with_name(path.name + '.tmp')
+    temporary.write_text(report, encoding='utf-8-sig')
     temporary.replace(path)
 
 
@@ -123,7 +196,8 @@ def run_batch(input_dir, output_dir, calibration, sensitivity, config=None):
         'failures': 0, 'completed': False,
         'physical_conditions_policy': 'No tube voltage, target, or sensitivity matching inferred from filenames',
         'aggregate_density_txt': 'relative_areal_density_all.txt', 'sample_summary_txt': 'batch_summary.txt',
-        'text_format': 'UTF-8 BOM; four content lines and one blank line per spectrum',
+        'max_spectrum_comparison_txt': MAX_SPECTRUM_COMPARISON_FILE,
+        'text_format': DENSITY_TEXT_FORMAT,
         'density_details_json': 'density_details.json',
         'samples': sample_rows,
     }
@@ -177,7 +251,7 @@ def run_batch(input_dir, output_dir, calibration, sensitivity, config=None):
                     unavailable_reason = record.get('Quantification_Status', 'not_estimable')
                     if unavailable_reason=='local_area_not_estimable' and record.get('Measurement_Failure_Reason'):
                         unavailable_reason=record['Measurement_Failure_Reason']
-                    if unavailable_reason == 'supported':
+                    if unavailable_reason in VALID_DENSITY_STATUSES:
                         unavailable_reason = 'no_reliable_reference'
                     record_type = 'supported_element' if record['Element_Status'] == 'supported' else 'pending_element'
                     density_rows.append({**prefix, 'Record_Type': record_type, **record, **tail,
@@ -216,7 +290,8 @@ def run_batch(input_dir, output_dir, calibration, sensitivity, config=None):
                                 'Supported_Elements': '', 'Possible_Elements': '',
                                 'Quantitative_Interpretation_Valid': False, **tail})
         manifest.update(processed_samples=index, failures=failures, elapsed_seconds=time.monotonic()-started)
-        _write_density_summary(out/'relative_areal_density_all.txt',sample_rows,density_rows)
+        _write_summary_text(out/'relative_areal_density_all.txt', format_density_summary(sample_rows, density_rows))
+        _write_summary_text(out/MAX_SPECTRUM_COMPARISON_FILE, format_max_spectrum_comparison(sample_rows, density_rows))
         write_json(out/'density_details.json',{'columns':ALL_DENSITY_COLUMNS,'records':density_rows})
         _atomic_txt(out/'batch_summary.txt', sample_rows, SUMMARY_COLUMNS)
         write_json(out/'batch_manifest.json', manifest)
@@ -224,6 +299,7 @@ def run_batch(input_dir, output_dir, calibration, sensitivity, config=None):
     write_json(out/'batch_manifest.json', manifest)
     print('\n批量处理完成：%d 个样品，%d 个拟合/输入失败。' % (len(files), failures), flush=True)
     print('统一面密度TXT：'+str(out/'relative_areal_density_all.txt'), flush=True)
+    print('跨谱最大面密度对比TXT：'+str(out/MAX_SPECTRUM_COMPARISON_FILE), flush=True)
     print('样品状态TXT：'+str(out/'batch_summary.txt'), flush=True)
     print('“暂不可估计”表示未通过定量质量检查，不代表零含量。', flush=True)
     return manifest

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Analyze top-level MCA/CSV spectra; save element plots and five-line TXT blocks (last line blank).
+# Analyze top-level MCA/CSV spectra; save element plots and per-spectrum TXT tables.
 # Tube target defaults to Ag in batch configuration; override with --tube-target Cu.
 # Pass --pearson_residual_flag True to include Pearson residuals in spectrum_fit.png (default: False).
 set -euo pipefail

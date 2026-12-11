@@ -2,6 +2,7 @@
 from pathlib import Path
 import math
 from .element_prior import supported_for_reporting
+from .quantification import VALID_DENSITY_STATUSES
 
 
 def print_run_summary(result, stream=None):
@@ -29,7 +30,7 @@ def print_run_summary(result, stream=None):
             reason = row.Quantification_Status
             if reason == 'local_area_not_estimable':
                 reason = row.Measurement_Failure_Reason or reason
-            if reason == 'supported':
+            if reason in VALID_DENSITY_STATUSES:
                 reason = '参考元素暂不可估计'
             print('  %s：暂不可估计（%s）' % (element, reason), file=stream)
     print('可能存在（待定）：' + (', '.join(possible) or '无'), file=stream, flush=True)
